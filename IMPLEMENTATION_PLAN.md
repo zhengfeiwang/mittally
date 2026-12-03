@@ -1,18 +1,24 @@
 # Personal Finance Tracker — Technical Implementation Plan
 
-**Status:** v1.0 — Plan for owner review. Based on `PERSONAL_FINANCE_PRD.md` v1.0 and `PERSONAL_FINANCE_CONTEXT.md`. Nothing in this document scaffolds code, installs dependencies, or provisions infrastructure.
+**Status:** v2.0 — Updated for PRD v2.0 (owner-approved 2026-12-03). M0 foundations exist; schema `0001_init.sql` has been updated in place before any real data existed.
 
 **How to read:** Items under **Decided** were chosen by the owner (in the PRD or during planning). Items under **Recommended** are engineering defaults that resolve PRD Section 12 open items; flag anything you want changed before the corresponding milestone starts.
 
 ## 1. Decisions locked by this plan
 
-| Item         | Decision                                                                                                                                                       | Source              |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Stack        | SvelteKit (TypeScript, Node runtime) + SQLite via `better-sqlite3`; single project                                                                             | Owner, 2026-09-21   |
-| UI language  | English for v1; all user-facing strings routed through a typed strings module so Chinese can be added later without refactoring                                | Owner, 2026-09-21   |
-| Timezone     | "Today" and month boundaries use **Asia/Shanghai (UTC+8)**, computed server-side; transaction dates remain calendar dates and never shift with device timezone | Owner, 2026-09-21   |
-| Currency     | CNY only, integer fen storage, two decimals                                                                                                                    | PRD §6.1 (approved) |
-| Architecture | Server-hosted SQLite, online-only browsers, one backend instance                                                                                               | PRD §9 (approved)   |
+| Item            | Decision                                                                                                                                                       | Source                 |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| Stack           | SvelteKit (TypeScript, Node runtime) + SQLite via `better-sqlite3`; single project                                                                             | Owner, 2026-09-21      |
+| UI language     | English for initial release; all user-facing strings routed through a typed strings module so Chinese can be added later without refactoring                   | Owner, 2026-09-21      |
+| Timezone        | "Today" and month boundaries use **Asia/Shanghai (UTC+8)**, computed server-side; transaction dates remain calendar dates and never shift with device timezone | Owner, 2026-09-21      |
+| Currency        | CNY only, integer fen storage, two decimals                                                                                                                    | PRD §6.1 (approved)    |
+| Architecture    | Server-hosted SQLite, online-only browsers, one backend instance                                                                                               | PRD §9 (approved)      |
+| Account classes | **Cash** ("direct envelope": wallet, debit card, savings, digital wallet, other) and **Credit** ("deferred payment pool": credit card, other)                  | Owner, 2026-12-03 (v2) |
+| Splits & tags   | Transactions have 1+ lines; categories and tags attach to **lines**; reports aggregate lines and show both line count and distinct transaction count           | Owner, 2026-12-03 (v2) |
+| Payees          | Managed payee list with autocomplete, last-used category prefill, rename, merge, archive                                                                       | Owner, 2026-12-03 (v2) |
+| Scheduling      | Recurring templates with a YNAB-style **Needs approval** queue; optional shift to previous/next Chinese working day (weekends, public holidays, 调休)          | Owner, 2026-12-03 (v2) |
+| Reconciliation  | Uncleared/cleared/reconciled states + "Is your current balance ¥X?" flow; mismatches post a reconciliation adjustment (excluded from activity totals)          | Owner, 2026-12-03 (v2) |
+| Budget          | None for now; model stays clean so category/month budgeting can be added later                                                                                 | Owner, 2026-12-03 (v2) |
 
 ### Recommended policies being resolved here (flag if any concern)
 
@@ -23,145 +29,149 @@ These are the PRD's "unsummarized, recommended" edge policies. This plan adopts 
 3. Tags with memberships cannot be deleted, only archived; archived tag names stay reserved (TAG-10).
 4. Tag edits on either transfer side mirror to the whole pair, once (TAG-07, TRF-03).
 5. Restore fully replaces the current dataset after validation, with a safety backup taken first (STO-05).
-6. Tag-name normalization: trim, Unicode NFC, case-fold for uniqueness; display name preserves what the user typed (TAG-02).
+6. Name normalization (accounts, categories, tags, payees): trim, Unicode NFC, case-fold for uniqueness; display name preserves what the user typed (TAG-02, PAY-01).
+7. Upcoming scheduled occurrences appear greyed out in registers but never affect balances or activity totals (RPT-10).
 
 ## 2. Stack and project structure
 
 ### Stack with rationale
 
-| Choice          | Recommendation                                                 | Rationale                                                                                                                                                                                                |
-| --------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Framework       | **SvelteKit 2 + Svelte 5, TypeScript**                         | One codebase serves UI and API; small server footprint suits a single Azure VM; forms and reactive lists are low-boilerplate for an entry-heavy app.                                                     |
-| Server adapter  | `@sveltejs/adapter-node`                                       | Produces a plain Node server to run under systemd on the VM.                                                                                                                                             |
-| Database access | **`better-sqlite3`** with hand-written SQL migrations          | Synchronous, single-writer-correct, native `db.backup()` support for consistent snapshots, transactions are trivially atomic. Full SQL control matters for tag/aggregation queries. Avoid a heavier ORM. |
-| Validation      | `zod` at the API boundary                                      | One schema per request shape, shared error format.                                                                                                                                                       |
-| Auth            | Hand-rolled single-user password + session cookie              | One user; OAuth/Clerk/etc. add vendors without value. See §5.4.                                                                                                                                          |
-| Tests           | **Vitest** (domain/service/API) + **Playwright** (browser E2E) | Standard SvelteKit pairing; Playwright covers the agreed browser matrix.                                                                                                                                 |
-| Money/dates     | Own small modules (`money.ts`, `dates.ts`)                     | Integer-fen math without floats; `Intl` with explicit `timeZone: 'Asia/Shanghai'` for "today". No date library dependency needed.                                                                        |
-| Package manager | `pnpm`                                                         | Fast, strict; lockfile committed.                                                                                                                                                                        |
+| Choice          | Recommendation                                                 | Rationale                                                                                                                                                                                                   |
+| --------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framework       | **SvelteKit 2 + Svelte 5, TypeScript**                         | One codebase serves UI and API; small server footprint suits a single Azure VM; forms and reactive lists are low-boilerplate for an entry-heavy app.                                                        |
+| Server adapter  | `@sveltejs/adapter-node`                                       | Produces a plain Node server to run under systemd on the VM.                                                                                                                                                |
+| Database access | **`better-sqlite3`** with hand-written SQL migrations          | Synchronous, single-writer-correct, native `db.backup()` support for consistent snapshots, transactions are trivially atomic. Full SQL control matters for line/tag aggregation queries. Avoid a heavy ORM. |
+| Validation      | `zod` at the API boundary                                      | One schema per request shape, shared error format.                                                                                                                                                          |
+| Auth            | Hand-rolled single-user password + session cookie              | One user; OAuth/Clerk/etc. add vendors without value. See §5.4.                                                                                                                                             |
+| Tests           | **Vitest** (domain/service/API) + **Playwright** (browser E2E) | Standard SvelteKit pairing; Playwright covers the agreed browser matrix.                                                                                                                                    |
+| Money/dates     | Own small modules (`money.ts`, `dates.ts`, `schedule.ts`)      | Integer-fen math without floats; `Intl` with explicit `timeZone: 'Asia/Shanghai'` for "today"; pure recurrence and working-day math. No date library dependency needed.                                     |
+| Package manager | `pnpm`                                                         | Fast, strict; lockfile committed.                                                                                                                                                                           |
 
 ### Project layout
 
 ```text
-personal-finance/
+mittally/
 ├── migrations/               # numbered SQL files, applied in order
+├── data/                     # gitignored local SQLite files
 ├── src/
 │   ├── lib/
 │   │   ├── server/
 │   │   │   ├── db/           # connection, migration runner, backup
-│   │   │   ├── domain/       # money.ts, dates.ts, activity.ts (pure, no I/O)
-│   │   │   ├── services/     # accounts, transactions, transfers, tags,
-│   │   │   │                 # categories, reports, export/restore
+│   │   │   ├── domain/       # money.ts, dates.ts, activity.ts, schedule.ts (pure, no I/O)
+│   │   │   ├── calendar/     # bundled Chinese holiday/workday JSON files per year
+│   │   │   ├── services/     # accounts, transactions, transfers, payees, tags,
+│   │   │   │                 # categories, schedules, calendar, reconciliations,
+│   │   │   │                 # reports, export/restore
 │   │   │   └── auth/         # password, sessions
 │   │   ├── strings/          # en.ts typed dictionary (i18n seam)
 │   │   └── types.ts
 │   ├── routes/
 │   │   ├── api/...           # +server.ts JSON endpoints (thin: parse → service → respond)
-│   │   └── (app)/...         # pages: register, accounts, tags, reports, settings
+│   │   └── (app)/...         # pages: register, accounts, tags, payees, schedules, reports, settings
 ├── scripts/
-│   ├── seed.ts               # synthetic dev dataset (PRD §10 fixture + extras)
+│   ├── seed.ts               # synthetic dev dataset (PRD §10 fixtures A + B)
 │   ├── backup.ts             # consistent snapshot (+ optional Blob upload)
 │   └── reset-password.ts     # owner recovery on the server
-├── tests/
-│   ├── unit/                 # domain + service tests (Vitest)
-│   ├── api/                  # endpoint tests against isolated DBs
-│   └── e2e/                  # Playwright
-└── data/                     # gitignored local SQLite files
+└── tests/
+    ├── fixtures/             # prd-section-10.ts (fixtures A + B)
+    ├── unit/                 # domain + DB constraint tests (Vitest)
+    ├── api/                  # endpoint tests against isolated DBs
+    └── e2e/                  # Playwright
 ```
 
 Layering rule (from PRD §3, lesson A1): `domain` has no I/O; `services` take a DB handle and contain all financial rules; `routes/api` contains no financial logic; pages call the API. There is exactly one financial implementation used by dev, tests, and production.
 
 ## 3. Data layer
 
-### Schema (migration 001)
+### Schema (`migrations/0001_init.sql`)
 
-IDs are `TEXT` UUIDs — stable identities that survive export/restore and let acceptance check 14 compare IDs directly.
+IDs are `TEXT` UUIDs — stable identities that survive export/restore and let acceptance checks compare IDs directly.
 
-```sql
-settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)
--- rows: currency_code='CNY', minor_unit='2', schema_version
+- `settings(key, value)` — `currency_code='CNY'`, `minor_unit='2'`.
+- `accounts(id, name, name_normalized UNIQUE, class, type, archived, created_at, updated_at)` — `CHECK` ensures `class='cash'` uses `wallet | debit_card | savings | digital_wallet | other`, and `class='credit'` uses `credit_card | other`.
+- `categories(id, name, name_normalized UNIQUE, archived, created_at, updated_at)`
+- `tags(id, name, name_normalized UNIQUE, archived, created_at, updated_at)`
+- `payees(id, name, name_normalized UNIQUE, last_category_id REFERENCES categories(id) ON DELETE SET NULL, archived, created_at, updated_at)`
+- `transactions(id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, schedule_id, schedule_occurrence, version, created_at, updated_at)`
+  - `kind IN ('ordinary', 'opening_balance', 'transfer', 'adjustment')`
+  - `cleared IN ('uncleared', 'cleared', 'reconciled')`
+  - `CHECK ((kind = 'transfer') = (transfer_id IS NOT NULL))`
+  - `CHECK (kind = 'ordinary' OR payee_id IS NULL)`
+  - `CHECK ((schedule_id IS NULL) = (schedule_occurrence IS NULL))`
+  - Partial unique index on `(schedule_id, schedule_occurrence, account_id) WHERE schedule_id IS NOT NULL` prevents duplicate approval.
+- `transaction_lines(id, transaction_id ON DELETE CASCADE, position, amount CHECK (amount <> 0), category_id, memo, UNIQUE(transaction_id, position))`
+- `line_tags(line_id ON DELETE CASCADE, tag_id, PRIMARY KEY(line_id, tag_id))`
+- `schedules(id, kind, account_id, to_account_id, payee_id, amount, notes, frequency, interval, anchor_date, end_date, end_after_count, working_day_rule, next_occurrence, active, version, created_at, updated_at)`
+- `schedule_lines(id, schedule_id ON DELETE CASCADE, position, amount, category_id, memo, UNIQUE(schedule_id, position))`
+- `schedule_line_tags(line_id ON DELETE CASCADE, tag_id, PRIMARY KEY(line_id, tag_id))`
+- `calendar_years(year PRIMARY KEY, source, note, updated_at)` and `calendar_days(date PRIMARY KEY, day_type, name, source, updated_at)`
+- `reconciliations(id, account_id, date, confirmed_balance, adjustment_transaction_id, created_at)`
+- `idempotency_keys(key PRIMARY KEY, response, created_at)`
 
-accounts(id TEXT PRIMARY KEY, name TEXT NOT NULL, name_normalized TEXT NOT NULL UNIQUE,
-         type TEXT NOT NULL CHECK (type IN ('bank','cash','credit_card','other')),
-         archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
-
-categories(id TEXT PRIMARY KEY, name TEXT NOT NULL, name_normalized TEXT NOT NULL UNIQUE,
-           archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
-
-tags(id TEXT PRIMARY KEY, name TEXT NOT NULL, name_normalized TEXT NOT NULL UNIQUE,
-     archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
-
-transactions(id TEXT PRIMARY KEY,
-             account_id TEXT NOT NULL REFERENCES accounts(id),
-             date TEXT NOT NULL,                       -- YYYY-MM-DD calendar date
-             amount INTEGER NOT NULL,                  -- signed fen, never 0 except unused
-             kind TEXT NOT NULL CHECK (kind IN ('ordinary','opening_balance','transfer')),
-             category_id TEXT REFERENCES categories(id),        -- ordinary only
-             payee TEXT, notes TEXT,
-             transfer_id TEXT,                          -- set iff kind='transfer'
-             version INTEGER NOT NULL DEFAULT 1,        -- optimistic concurrency
-             created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
-
-transaction_tags(transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
-                 tag_id TEXT NOT NULL REFERENCES tags(id),
-                 PRIMARY KEY (transaction_id, tag_id))
-
-idempotency_keys(key TEXT PRIMARY KEY, response TEXT NOT NULL, created_at TEXT NOT NULL)
-```
-
-Indexes: `transactions(account_id, date)`, `transactions(date)`, `transactions(kind)`, `transaction_tags(tag_id, transaction_id)`.
+Indexes cover `transactions(account_id, date)`, `transactions(date)`, `transactions(kind)`, `transactions(payee_id)`, `transactions(transfer_id)`, `transaction_lines(transaction_id)`, `transaction_lines(category_id)`, `line_tags(tag_id, line_id)`, `schedule_lines(schedule_id)`, and `reconciliations(account_id, date)`.
 
 ### Invariants enforced in services (verified again on restore)
 
-- Transfer = exactly two `transactions` sharing one `transfer_id`, different accounts, opposite nonzero amounts summing to zero, same date, mirrored notes and tag memberships. Categories are never set on transfers (TRF-04).
-- At most one `opening_balance` entry per account; it has no category or tags and is editable only through the opening-balance action (TXN-07).
-- Ordinary entries: amount ≠ 0, no `transfer_id`, date ≤ today (Asia/Shanghai), date ≥ account opening date (TXN-01, TXN-07, TXN-08).
-- Multi-row writes (transfer pair, transaction + tags, bulk tag ops, restore) run inside `better-sqlite3` `db.transaction(...)` — all-or-nothing (STO-02).
+- Every transaction has ≥ 1 `transaction_lines` row, and `SUM(lines.amount) = transactions.amount` (SPL-02).
+- Non-ordinary entries (`opening_balance`, `transfer`, `adjustment`) have exactly one line and no `category_id` (SPL-04). Opening and adjustment entries have no tags and no payee.
+- Transfer = exactly two `transactions` sharing one `transfer_id`, different accounts, opposite nonzero amounts summing to zero, same date, one line each, mirrored notes and line tag memberships (TRF-02..04).
+- At most one `opening_balance` entry per account, created as `reconciled`, editable only through the opening-balance action (TXN-07, REC-01).
+- Ordinary entries: `amount ≠ 0`, `date ≤ today` (Asia/Shanghai), `date ≥ account opening date` (TXN-01, TXN-07, TXN-08).
+- Editing amount/date/account or deleting a `reconciled` entry requires an explicit `confirmReconciled: true` flag (REC-06).
+- Multi-row writes (transaction + lines + tags, transfer pair, bulk tag ops, payee merge, schedule approval, reconcile, restore) run inside `better-sqlite3` `db.transaction(...)` — all-or-nothing (STO-02).
 - Foreign keys ON; WAL mode for safe concurrent reads during the single-writer workload.
 
 ### Migrations
 
-`migrations/NNNN_name.sql` applied in order by a runner that records `schema_version`. Every migration is tested: load a DB at version N−1 (kept as a fixture), migrate, verify. No ORM auto-migration (STO-06).
+`migrations/NNNN_name.sql` applied in order by a runner that records `schema_migrations`. Once real data exists, never edit an applied migration — add a new numbered file and test upgrading from an N−1 fixture (STO-06).
 
 ## 4. Domain layer (pure, fully unit-tested)
 
-- **`money.ts`:** `parseFen(input) → number | Error` — regex-validated decimal string, ≤ 2 decimals, no float accumulation, range-checked; `formatFen(fen) → "1,234.56"`. Reject `12.345`, `abc`, empty.
-- **`dates.ts`:** `todayShanghai()` (via `Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })`), strict `YYYY-MM-DD` validation with real-calendar checks, inclusive range containment, month bounds for report defaults.
-- **`activity.ts`:** given a matching-set query, compute `{ count, moneyIn, moneyOut, net }` exactly per PRD §6.2: `kind='ordinary'` only, even when the filter selects one account of a transfer pair.
+- **`money.ts`:** `parseFen(input) → ParseFenResult` — regex-validated decimal string, ≤ 2 decimals, no float accumulation, range-checked; `formatFen(fen) → "1,234.56"`.
+- **`dates.ts`:** `todayShanghai()` (via `Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })`), strict `YYYY-MM-DD` validation with real-calendar checks, inclusive range containment, month bounds, day-of-week and date arithmetic.
+- **`activity.ts`:** given a unique set of matching ordinary lines (`{ amount, transactionId }[]`), compute `{ count, transactionCount, moneyIn, moneyOut, net }` per PRD v2 §6.2. `isOrdinary(kind)` excludes `opening_balance`, `transfer`, and `adjustment`.
+- **`schedule.ts` (added in M4):** pure occurrence generator from `(anchor_date, frequency, interval, n)` with month-end clamping (no drift), plus `adjustWorkingDay(date, rule, calendar)` respecting weekends, loaded `calendar_days` overrides (holidays and 调休 workdays), and reporting `missingCalendarYear` warnings when a year is not in `calendar_years`.
 
 ### Tag query semantics (§6.4)
 
-- One tag = membership by ID (`EXISTS` on `transaction_tags`).
-- **Any:** `EXISTS (… tag_id IN selected)`; **All:** one join per semantics `COUNT(DISTINCT matched tag) = N`; implemented as a grouped subquery, not N string matches.
-- Dedupe by transaction ID — the outer query selects from `transactions`, never sums over tag joins.
-- Untagged = `NOT EXISTS (transaction_tags …)`; mutually exclusive with selected tags (TAG-06).
+- One tag = line membership by ID (`EXISTS` on `line_tags`).
+- **Any:** `EXISTS (SELECT 1 FROM line_tags lt WHERE lt.line_id = l.id AND lt.tag_id IN (...))`.
+- **All:** grouped subquery `SELECT line_id FROM line_tags WHERE tag_id IN (...) GROUP BY line_id HAVING COUNT(DISTINCT tag_id) = N`.
+- Dedupe by `transaction_lines.id` — the outer query selects from `transaction_lines l JOIN transactions t ON t.id = l.transaction_id`, never sums over tag joins.
+- Untagged = `NOT EXISTS (SELECT 1 FROM line_tags lt WHERE lt.line_id = l.id)`; mutually exclusive with selected tags (TAG-06).
 - No name/note substring matching anywhere in tag logic (acceptance checks 1–2).
 
 ### Balances
 
-`balance(account, D) = SUM(amount) over all entries of the account with date ≤ D`. Combined tracked balance sums across accounts **including archived**; the UI labels this scope (ACC-06). Balances include openings and transfers; filtered activity sums are labeled differently (§6.2).
+- `balance(account, D) = SUM(t.amount)` over all `transactions` of the account with `date ≤ D` (includes openings, transfers, adjustments; excludes scheduled occurrences).
+- `clearedBalance(account) = SUM(t.amount)` where `cleared IN ('cleared', 'reconciled')`.
+- Combined tracked balance sums across accounts **including archived**; the UI labels this scope (ACC-06). Credit-class negative balances display as "Owed CNY X".
 
 ## 5. API design
 
-JSON REST-style endpoints under `/api`, thin handlers over services. All mutations require auth and the CSRF header (§5.4).
+JSON REST-style endpoints under `/api`, thin handlers over services. All mutations require auth (at M6) and the CSRF header (§5.4).
 
 ### Endpoints
 
-| Area         | Endpoints                                                                                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Auth         | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`                                                                                                            |
-| Accounts     | `GET/POST /api/accounts`, `PATCH/DELETE /api/accounts/:id`, `POST /api/accounts/:id/archive`, `POST /api/accounts/:id/restore`, `PUT /api/accounts/:id/opening-balance`        |
-| Transactions | `GET /api/transactions` (filters: date range, accounts, category, tags+mode, untagged, direction, q, page), `POST /api/transactions`, `GET/PATCH/DELETE /api/transactions/:id` |
-| Transfers    | `POST /api/transfers`, `PATCH/DELETE /api/transfers/:transferId` (transfer-level ops only, TRF-03)                                                                             |
-| Categories   | `GET/POST /api/categories`, `PATCH/DELETE /api/categories/:id`, archive/restore                                                                                                |
-| Tags         | `GET/POST /api/tags`, `PATCH/DELETE /api/tags/:id`, archive/restore, `POST /api/tags/bulk` `{ transactionIds, addTagIds, removeTagIds }`                                       |
-| Reports      | `GET /api/reports/overview`, `GET /api/reports/monthly`, `GET /api/reports/categories`, `GET /api/reports/tags` (all accept the shared filter params)                          |
-| Recovery     | `GET /api/export` (versioned full JSON), `POST /api/restore`                                                                                                                   |
+| Area           | Endpoints                                                                                                                                                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth           | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`                                                                                                                                                                   |
+| Accounts       | `GET/POST /api/accounts`, `PATCH/DELETE /api/accounts/:id`, `POST /api/accounts/:id/archive`, `POST /api/accounts/:id/restore`, `PUT /api/accounts/:id/opening-balance`                                                               |
+| Transactions   | `GET /api/transactions` (filters: date range, accounts, category, payee, tags+mode, untagged, direction, cleared, q, page), `POST /api/transactions`, `GET/PATCH/DELETE /api/transactions/:id`, `PATCH /api/transactions/:id/cleared` |
+| Transfers      | `POST /api/transfers`, `PATCH/DELETE /api/transfers/:transferId` (transfer-level ops only, TRF-03)                                                                                                                                    |
+| Categories     | `GET/POST /api/categories`, `PATCH/DELETE /api/categories/:id`, archive/restore                                                                                                                                                       |
+| Payees         | `GET/POST /api/payees`, `PATCH/DELETE /api/payees/:id`, `POST /api/payees/:id/merge`, archive/restore                                                                                                                                 |
+| Tags           | `GET/POST /api/tags`, `PATCH/DELETE /api/tags/:id`, archive/restore, `POST /api/tags/bulk` `{ transactionIds, addTagIds, removeTagIds }`                                                                                              |
+| Reconciliation | `GET /api/accounts/:id/reconcile/preview`, `POST /api/accounts/:id/reconcile`, `POST /api/accounts/:id/clear-through-today`, `GET /api/accounts/:id/reconciliations`                                                                  |
+| Schedules      | `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/:id`, `GET /api/schedules/due`, `GET /api/schedules/upcoming`, `POST /api/schedules/:id/approve`, `POST /api/schedules/:id/skip`                                              |
+| Calendar       | `GET /api/calendar`, `PUT /api/calendar/:year`, `PUT/DELETE /api/calendar/days/:date`                                                                                                                                                 |
+| Reports        | `GET /api/reports/overview`, `GET /api/reports/monthly`, `GET /api/reports/categories`, `GET /api/reports/tags` (all accept custom inclusive date range + shared filter params)                                                       |
+| Recovery       | `GET /api/export` (versioned full JSON), `POST /api/restore`                                                                                                                                                                          |
 
 ### Contracts and failure behavior
 
-- **Error shape:** `{ "error": { "code": "VALIDATION" | "CONFLICT" | "NOT_FOUND" | "UNAUTHENTICATED" | …, "message": string, "fieldErrors": {…}? } }`. Forms render `fieldErrors` without discarding input (TXN-05).
-- **Idempotent creates:** the client generates one UUID (`Idempotency-Key` header) per logical form submission; retries resend the same key. The server stores key → response and replays it instead of double-writing (acceptance check 16).
+- **Error shape:** `{ "error": { "code": "VALIDATION" | "CONFLICT" | "NOT_FOUND" | "UNAUTHENTICATED" | "RECONCILED_CONFIRMATION_REQUIRED" | …, "message": string, "fieldErrors": {…}? } }`. Forms render `fieldErrors` without discarding input (TXN-05).
+- **Idempotent creates & approvals:** the client generates one UUID (`Idempotency-Key` header) per logical form submission or schedule approval; retries resend the same key. The server stores key → response and replays it instead of double-writing (acceptance checks 16, 24).
 - **Stale-edit guard:** `GET` returns each record's `version`; `PATCH` must send `If-Version`. Mismatch → `409 CONFLICT` with the current record so the user can review, never silent overwrite (PRD §9 guardrail).
 - **Pagination:** cursor-based on `(date, id)` — the register's deterministic tie order (TXN-03). Summary endpoints always aggregate the full matching set independent of paging (RPT-06).
 
@@ -178,53 +188,57 @@ JSON REST-style endpoints under `/api`, thin handlers over services. All mutatio
 
 Pages (all responsive, phone-first forms):
 
-1. **Register** (home): all-account transaction list, filter bar (date range, accounts, category, tags with Any/All toggle, Untagged, direction, text search), active-filter chips with reset (RPT-07), bulk-select mode with selection count and Add/Remove Tags actions (TAG-07).
-2. **Entry form** (new/edit transaction or transfer): account picker (active accounts only), date defaulting to today, money-in/out segmented control, amount field (decimal string input, never float), optional payee/category/tag/notes; tag field offers existing tags + inline creation with "select existing" on case-insensitive match (TAG-01/02). Save disabled while pending; server errors keep all input.
-3. **Accounts:** list with balances and combined tracked balance (labeled as including archived), create/rename/archive/restore, opening-balance action, register per account.
-4. **Tags:** list with per-tag totals, rename/archive/restore, click-through to filtered register with visible default scope "all accounts, all dates" (TAG-05).
-5. **Reports:** monthly activity, category summary, tag summary — tables first, each total clickable to its contributing entries (RPT-06); transfer/opening exclusion stated on the page.
-6. **Settings:** export, restore (with typed confirmation), password change.
+1. **Register** (home): all-account transaction list with cleared-state toggle, split expand/collapse, greyed-out upcoming scheduled occurrences (labeled as scheduled, excluded from totals), filter bar (custom date range + presets, accounts, category, payee, tags with Any/All toggle, Untagged, direction, text search), active-filter chips with reset (RPT-07), bulk-select mode with selection count and Add/Remove Tags actions (TAG-07).
+2. **Entry form** (new/edit transaction or transfer): account picker (active accounts only, grouped by Cash/Credit), date defaulting to today, money-in/out segmented control, total amount field, payee autocomplete with inline creation and last-used category prefill, single-line category/tags by default with an optional "Split" toggle that expands into line rows showing remaining unassigned amount (SPL-02). Tag field offers existing tags + inline creation with "select existing" on case-insensitive match (TAG-01/02). Save disabled while pending; server errors keep all input.
+3. **Accounts:** grouped by Cash and Credit, showing balance ("Owed CNY X" for negative credit), cleared balance, combined tracked balance (labeled as including archived), Reconcile button ("Is your current balance CNY X?" dialog), create/rename/archive/restore, opening-balance action, register per account.
+4. **Tags:** list with per-tag line/transaction counts and totals, rename/archive/restore, click-through to filtered view with visible default scope "all accounts, all dates" (TAG-05).
+5. **Payees:** list with usage counts and last-used category, rename, merge A → B (with confirmation), archive/restore.
+6. **Schedules:** **Needs approval** queue (with nav badge count, oldest first, Approve / Edit & approve / Skip), active/paused templates, Upcoming list (default 30 days) with shifted dates and missing-calendar warnings.
+7. **Reports:** monthly activity, category summary, tag summary — custom date range + presets and tag Any/All filter on every report; tables first; each total clickable to its contributing lines (RPT-06); transfer/opening/adjustment exclusion stated on the page, with Adjustments shown separately.
+8. **Settings:** working-day calendar manager (loaded years, add/edit/remove holidays and 调休 workdays), export, restore (with typed confirmation), password change.
 
 Accessibility baseline (QUAL-01): labeled inputs, full keyboard operability, focus-visible styles, no meaning carried by color alone. All copy comes from `lib/strings/en.ts`.
 
 ## 7. Testing strategy
 
-| Layer        | Tool                                                            | Covers                                                                                                                           |
-| ------------ | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Domain units | Vitest                                                          | money parsing, dates, aggregation math                                                                                           |
-| Services     | Vitest + temp-file DBs                                          | all financial rules, invariants, transfer atomicity, failure injection (e.g., throw between pair writes → neither side persists) |
-| API          | Vitest + supertest-style fetch against the app with isolated DB | validation errors, idempotency replay, 409 stale-edit, auth required                                                             |
-| E2E          | Playwright                                                      | first-workflow path, hosted failure UX, cross-viewport checks                                                                    |
-| Migration    | Vitest                                                          | old-version fixtures migrate cleanly                                                                                             |
-| Performance  | script                                                          | seed 50k transactions / 200 tags / 20 accounts; measure report latency                                                           |
+| Layer        | Tool                                                            | Covers                                                                                                                                  |
+| ------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Domain units | Vitest                                                          | money parsing, dates, line-based aggregation math, recurrence + Chinese working-day shifting                                            |
+| Services     | Vitest + temp-file DBs                                          | all financial rules, split sums, per-line tag queries, transfer atomicity, payee merge, reconcile, schedule approval, failure injection |
+| API          | Vitest + supertest-style fetch against the app with isolated DB | validation errors, idempotency replay, 409 stale-edit, reconciled-edit confirmation, auth required                                      |
+| E2E          | Playwright                                                      | first-workflow path, split entry, reconcile flow, schedule approval, hosted failure UX, cross-viewport checks                           |
+| Migration    | Vitest                                                          | old-version fixtures migrate cleanly                                                                                                    |
+| Performance  | script                                                          | seed 50k transactions / 200 tags / 20 accounts; measure report latency                                                                  |
 
 ### PRD §10 mapping
 
-The shared fixture is encoded once as `tests/fixtures/prd-section-10.ts` and reused:
+Shared fixtures A and B are encoded once in `tests/fixtures/prd-section-10.ts` and reused:
 
-| Acceptance check (PRD §10)                                               | Test home                         |
-| ------------------------------------------------------------------------ | --------------------------------- |
-| 1 Tag identity, 2 No substring, 3 Empty selection/Untagged               | service: tags/queries             |
-| 4 Rename/archive, 5 Edit amount, 6 Remove membership, 7 Equal amounts    | service                           |
-| 8 Transfer integrity (+ injected persistence failure), 9 Delete transfer | service                           |
-| 10 Credit card, 11 Dates (bounds, timezone, invalid/future), 12 History  | service/API                       |
-| 13 Pagination vs totals, drill-down                                      | API                               |
-| 14 Export/restore round-trip + reject missing transfer side              | service: backup                   |
-| 15 Cross-device (two viewports, refetch)                                 | Playwright (local), then deployed |
-| 16 Save interruption, safe retry, stale-tab rejection                    | API + Playwright                  |
-| 17 Auth required, restart persistence, off-VM restore drill              | deployment checklist (M5)         |
+| Acceptance check (PRD §10)                                                   | Test home                         |
+| ---------------------------------------------------------------------------- | --------------------------------- |
+| 1 Tag identity, 2 No substring, 3 Empty selection/Untagged                   | service: tags/queries             |
+| 4 Rename/archive, 5 Edit amount, 6 Remove membership, 7 Equal amounts        | service                           |
+| 8 Transfer integrity (+ injected failure), 9 Delete transfer, 10 Credit card | service                           |
+| 11 Dates (bounds, timezone, invalid/future), 12 History                      | service/API                       |
+| 13 Pagination vs totals, drill-down                                          | API                               |
+| 14 Export/restore round-trip + reject missing transfer side                  | service: backup                   |
+| 15 Cross-device (two viewports, refetch)                                     | Playwright (local), then deployed |
+| 16 Save interruption, safe retry, stale-tab rejection                        | API + Playwright                  |
+| 17 Auth required, restart persistence, off-VM restore drill                  | deployment checklist (M6)         |
+| 18 Split sum, 19 Per-line All, 20 Split atomicity                            | service/API                       |
+| 21 Credit account, 22 Payees (case-match, prefill, merge)                    | service                           |
+| 23 Reconcile (adjustment, Yes-path, reconciled-edit confirmation)            | service/API                       |
+| 24–26 Schedule approval, working-day rules (holidays/调休/month-end), skip   | domain + service/API              |
+| 27 v2 export/restore round-trip + reject unbalanced split                    | service: backup                   |
 
-The fixture's expected numbers (balances 1,130.00 / 400.00 / 1,530.00 and the six summary rows) are asserted verbatim.
-
-**Proposed performance target** (resolves QUAL-02): at the proposed scale (20 accounts, 200 tags, 50k ordinary transactions), p95 report/API response < 300 ms server-side on the VM's class of hardware; verify at M5, tune indexes if missed.
+**Proposed performance target** (resolves QUAL-02): at the proposed scale (20 accounts, 200 tags, 50k ordinary transactions), p95 report/API response < 300 ms server-side on the VM's class of hardware; verify at M6, tune indexes if missed.
 
 ## 8. Local development
 
 - `pnpm install && pnpm dev` — frontend+backend on localhost against `data/dev.sqlite` (auto-migrated on boot). No internet or Azure needed once dependencies are installed.
-- `pnpm seed` — loads the PRD §10 fixture plus extra synthetic accounts/tags into the dev DB; `pnpm seed:reset` wipes and reseeds.
+- `pnpm seed` — loads PRD §10 fixtures A and B into the dev DB and verifies every expected balance; `pnpm seed:reset` wipes and reseeds.
 - Tests never touch `data/`; they create isolated temp DBs. Production path comes only from env (`DATABASE_PATH`), never defaulted.
 - `.env.example` committed (port, DB path, session secret name); real `.env`, `data/`, and backups gitignored.
-- Owner's real tag examples (2–3) would improve seed realism — optional, not blocking.
 
 ## 9. Deployment and operations (Azure, planned — nothing provisioned yet)
 
@@ -238,45 +252,48 @@ Browser --HTTPS--> Caddy (TLS, Let's Encrypt) --> Node (systemd, adapter-node)
 
 - **VM:** small Ubuntu VM (e.g. B2s class is ample). Node LTS + systemd unit with restart-on-failure; journald logs; no transaction contents logged (SEC-01).
 - **Storage:** SQLite on a path on persistent storage (attached data disk, documented in the runbook); WAL on; file never served by the web server (STO-08).
-- **Backups:** nightly `db.backup()` consistent snapshot → gzip → upload to Azure Blob Storage (candidate; confirm at M5) via managed identity/SAS in env. Retention proposal: keep 14 daily + 8 weekly. Restore drill: download snapshot to a scratch VM/dir, boot app against it, verify fixture totals — scripted so it is repeatable (STO-09).
+- **Backups:** nightly `db.backup()` consistent snapshot → gzip → upload to Azure Blob Storage (candidate; confirm at M6) via managed identity/SAS in env. Retention proposal: keep 14 daily + 8 weekly. Restore drill: download snapshot to a scratch VM/dir, boot app against it, verify fixture totals — scripted so it is repeatable (STO-09).
 - **Backups are plaintext SQLite** unless we add encryption-at-rest; Blob container is private, access via VM identity only. Disk-level encryption via Azure default. Application-level encryption stays a separate decision (SEC-03).
 - **Updates:** `git pull && pnpm install && pnpm build && systemctl restart`, migrations run at boot; pre-update backup in the runbook.
 - **Secrets:** only in VM env files / Caddy config, never in source control. SSH key-only VM access.
-- Runbook (`RUNBOOK.md`, written at M5): deploy, update, backup, restore drill, password reset, HTTPS renewal.
+- Runbook (`RUNBOOK.md`, written at M6): deploy, update, backup, restore drill, password reset, HTTPS renewal.
 
 ## 10. Milestones
 
 Outcome-based; each has a verifiable check. Durations are indicative for part-time solo work, not commitments.
 
-| #      | Milestone                                      | Scope                                                                                                                                                            | Exit check (how we verify)                                                                                                                                        | Est.    |
-| ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| **M0** | Foundations                                    | Scaffold, tooling, DB layer, domain modules                                                                                                                      | `pnpm dev` boots against migrated dev DB; `pnpm test` green on money/date/aggregation units; `pnpm seed` loads §10 fixture; lint+typecheck in CI (GitHub Actions) | ~1 wk   |
-| **M1** | **First workflow end-to-end** (PRD priority 1) | Accounts create, transaction entry, inline tag create/assign, tag view with totals, persistence                                                                  | Playwright: create account → record purchase → tag it → open tag totals → reload → all values persist; purchase/refund math automated                             | ~2 wk   |
-| **M2** | Financial correctness                          | Transfers (atomic CRUD), edit/delete, Any/All + Untagged, bulk tagging, rename/archive, categories, opening-balance correction, idempotent saves, stale-edit 409 | Acceptance checks **1–12** green as automated tests                                                                                                               | ~3–4 wk |
-| **M3** | Reports and daily UX                           | Overview/monthly/category/tag reports, drill-down, filters/search, pagination, empty states, responsive + keyboard pass                                          | Acceptance check **13** green; manual walkthrough at phone/tablet/desktop widths; fixture summary rows match exactly                                              | ~2 wk   |
-| **M4** | Recovery                                       | Versioned export, validated replace-restore with safety backup, migration tests                                                                                  | Acceptance check **14** green, including rejection of a backup with a missing transfer side                                                                       | ~1–2 wk |
-| **M5** | Production readiness                           | Auth, HTTPS, Azure VM deploy, off-VM backups + scripted restore drill, perf at 50k rows, browser matrix, runbook                                                 | Acceptance checks **15–17** verified on the deployed instance with synthetic data; restore drill run once end-to-end                                              | ~2–3 wk |
-| **M6** | Launch                                         | Owner validation with representative real transactions                                                                                                           | Owner signs off on sample data → migrate to real-data use. (M5's protections are prerequisites, per PRD §1 priorities)                                            | —       |
+| #      | Milestone                                      | Scope                                                                                                                                                                                                                    | Exit check (how we verify)                                                                                                            | Est.    |
+| ------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| **M0** | Foundations (**done, updated for v2**)         | Scaffold, tooling, v2 DB schema, domain modules, fixtures A + B                                                                                                                                                          | `pnpm dev` boots against migrated dev DB; `pnpm test` green; `pnpm seed:reset` verifies fixtures A + B; lint+typecheck in CI          | done    |
+| **M1** | **First workflow end-to-end** (PRD priority 1) | Cash/credit account create, single-line transaction entry, inline tag create/assign, tag view with totals, persistence                                                                                                   | Playwright: create account → record purchase → tag it → open tag totals → reload → all values persist; purchase/refund math automated | ~2 wk   |
+| **M2** | Core ledger, splits, payees & transfers        | Split transactions with per-line categories & tags, managed payees (autocomplete, prefill, rename, merge), atomic transfers, edit/delete, Any/All + Untagged, bulk tagging, categories, idempotent saves, stale-edit 409 | Acceptance checks **1–12** and **18–22** green as automated tests                                                                     | ~3–4 wk |
+| **M3** | Reports, daily UX & reconciliation             | Overview/monthly/category/tag reports with custom date & tag filters, drill-down, pagination, cleared/reconciled states, "Is your current balance ¥X?" reconcile flow, responsive + keyboard pass                        | Acceptance checks **13** and **23** green; fixtures A + B summary rows match verbatim; phone/tablet/desktop walkthrough               | ~2–3 wk |
+| **M4** | Scheduled transactions & working-day calendar  | Pure recurrence + Chinese working-day domain module, bundled calendar data + settings UI, schedule templates, Needs-approval queue (approve/edit/skip), greyed upcoming items in register                                | Acceptance checks **24–26** green as automated tests, plus Playwright test approving a due schedule                                   | ~2 wk   |
+| **M5** | Recovery                                       | Versioned full export (including splits, payees, schedules, calendar, reconciliations), validated replace-restore with safety backup, migration tests                                                                    | Acceptance checks **14** and **27** green, including rejection of a missing transfer side and an unbalanced split                     | ~1–2 wk |
+| **M6** | Production readiness                           | Auth, HTTPS, Azure VM deploy, off-VM backups + scripted restore drill, perf at 50k rows, browser matrix, runbook                                                                                                         | Acceptance checks **15–17** verified on the deployed instance with synthetic data; restore drill run once end-to-end                  | ~2–3 wk |
+| **M7** | Launch                                         | Owner validation with representative real transactions                                                                                                                                                                   | Owner signs off on sample data → migrate to real-data use. (M6's protections are prerequisites, per PRD §1 priorities)                | —       |
 
 Checkpoint rule: we stop and demo at each milestone exit check rather than accumulating unverified work. If a milestone misses its check, fix before moving on — do not parallel-track later milestones on an unverified base.
 
 ### Suggested order notes
 
-- M1 deliberately precedes transfers/categories: the entry → tag → total path is the product's core and de-risks the whole stack early.
-- Auth lands at M5 (local dev stays unauthenticated), but the API design in §5 already assumes the auth/CSRF boundary so M5 is additive, not a retrofit.
-- M4 before M5 so every deployment test starts from a recoverable state.
+- M1 deliberately precedes splits/transfers/schedules: the entry → tag → total path is the product's core and de-risks the whole stack early, on top of the v2 line-based schema so nothing has to be migrated later.
+- M2 completes the core transaction model (splits, payees, transfers) before reports (M3) and schedules (M4), because schedules mirror the transaction + line + payee model.
+- Auth lands at M6 (local dev stays unauthenticated), but the API design in §5 already assumes the auth/CSRF boundary so M6 is additive, not a retrofit.
+- M5 before M6 so every deployment test starts from a recoverable state.
 
 ## 11. Remaining open decisions (with deadlines)
 
 | Item                                    | Needed by                                   | Recommendation if no preference                                                  |
 | --------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------- |
-| Backup destination, retention, schedule | M5                                          | Azure Blob, private container, nightly, 14 daily + 8 weekly                      |
-| Domain name                             | M5 (HTTPS)                                  | Any cheap registrar; Caddy handles certs                                         |
-| Browser test matrix                     | M5                                          | Latest Chrome/Edge, Firefox, Safari; iOS Safari + Android Chrome at phone widths |
+| Bundled Chinese holiday calendar years  | M4                                          | Bundle current + next year once State Council notice is published; verify first  |
 | Owner's 2–3 real tag examples           | M3 (seed realism)                           | Optional                                                                         |
-| VM size/OS image                        | M5                                          | Ubuntu LTS, B2s or equivalent                                                    |
-| Application-level backup encryption     | M5 (can defer past launch only consciously) | Default: private Blob only; revisit if threat model changes                      |
+| Backup destination, retention, schedule | M6                                          | Azure Blob, private container, nightly, 14 daily + 8 weekly                      |
+| Domain name                             | M6 (HTTPS)                                  | Any cheap registrar; Caddy handles certs                                         |
+| Browser test matrix                     | M6                                          | Latest Chrome/Edge, Firefox, Safari; iOS Safari + Android Chrome at phone widths |
+| VM size/OS image                        | M6                                          | Ubuntu LTS, B2s or equivalent                                                    |
+| Application-level backup encryption     | M6 (can defer past launch only consciously) | Default: private Blob only; revisit if threat model changes                      |
 
 ## 12. Scope guardrails (restated from PRD §9 / CONTEXT §7)
 
-No budgeting, imports, splits, multi-currency, pending/scheduled entries, offline writes, native apps, report builders, or charts-before-tables without an explicit scope revision. If a deferred item looks launch-critical, we update the PRD first, then this plan.
+No budgeting, bank connections, CSV/Actual imports, weighted tag splits within a single line, auto-approved schedules, multi-currency, offline writes, native apps, report builders, or charts-before-tables without an explicit scope revision. If a deferred item looks launch-critical, update the PRD first, then this plan.
