@@ -1,0 +1,41 @@
+export type ErrorCode =
+	| 'VALIDATION'
+	| 'CONFLICT'
+	| 'NOT_FOUND'
+	| 'UNAUTHENTICATED'
+	| 'FORBIDDEN'
+	| 'RECONCILED_CONFIRMATION_REQUIRED';
+
+export class AppError extends Error {
+	readonly code: ErrorCode;
+	readonly status: number;
+	readonly fieldErrors?: Record<string, string>;
+
+	constructor(
+		code: ErrorCode,
+		message: string,
+		options?: { status?: number; fieldErrors?: Record<string, string> }
+	) {
+		super(message);
+		this.name = 'AppError';
+		this.code = code;
+		this.status = options?.status ?? defaultStatus(code);
+		this.fieldErrors = options?.fieldErrors;
+	}
+}
+
+function defaultStatus(code: ErrorCode): number {
+	switch (code) {
+		case 'VALIDATION':
+			return 400;
+		case 'UNAUTHENTICATED':
+			return 401;
+		case 'FORBIDDEN':
+			return 403;
+		case 'NOT_FOUND':
+			return 404;
+		case 'CONFLICT':
+		case 'RECONCILED_CONFIRMATION_REQUIRED':
+			return 409;
+	}
+}

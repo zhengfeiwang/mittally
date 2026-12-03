@@ -21,6 +21,10 @@ Thumbs.db
 # Local data
 data/
 
+# Playwright
+playwright-report/
+test-results/
+
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
