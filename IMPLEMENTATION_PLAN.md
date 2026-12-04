@@ -257,6 +257,7 @@ Browser --HTTPS--> Caddy (TLS, Let's Encrypt) --> Node (systemd, adapter-node)
 - **Updates:** `git pull && pnpm install && pnpm build && systemctl restart`, migrations run at boot; pre-update backup in the runbook.
 - **Secrets:** only in VM env files / Caddy config, never in source control. SSH key-only VM access.
 - Runbook (`RUNBOOK.md`, written at M6): deploy, update, backup, restore drill, password reset, HTTPS renewal.
+- **Future infra evolution (post-launch, M8 — optional):** Keep all `better-sqlite3` access strictly inside `src/lib/server/db/` and `src/lib/server/services/` and prefer standard SQL so that after launch we can either harden the VM setup (Docker + Litestream continuous WAL replication to Azure Blob) or migrate to **Azure Container Apps + Azure Database for PostgreSQL** (using M5's versioned export/restore for data migration) without touching the UI or domain layers.
 
 ## 10. Milestones
 
@@ -272,6 +273,7 @@ Outcome-based; each has a verifiable check. Durations are indicative for part-ti
 | **M5** | Recovery                                       | Versioned full export (including splits, payees, schedules, calendar, reconciliations), validated replace-restore with safety backup, migration tests                                                                    | Acceptance checks **14** and **27** green, including rejection of a missing transfer side and an unbalanced split                     | ~1–2 wk |
 | **M6** | Production readiness                           | Auth, HTTPS, Azure VM deploy, off-VM backups + scripted restore drill, perf at 50k rows, browser matrix, runbook                                                                                                         | Acceptance checks **15–17** verified on the deployed instance with synthetic data; restore drill run once end-to-end                  | ~2–3 wk |
 | **M7** | Launch                                         | Owner validation with representative real transactions                                                                                                                                                                   | Owner signs off on sample data → migrate to real-data use. (M6's protections are prerequisites, per PRD §1 priorities)                | —       |
+| **M8** | *(Optional, post-launch)* Infra upgrade        | Harden VM ops (Docker + Litestream continuous Blob backups) **or** migrate to Azure Container Apps + Azure Database for PostgreSQL (async services, Postgres migrations, local Docker Compose parity, data migration via M5 export/restore) | Upgraded prod live with verified continuous backup / PITR restore drill, all unit + E2E tests green, and `RUNBOOK.md` updated         | ~1–2 wk |
 
 Checkpoint rule: we stop and demo at each milestone exit check rather than accumulating unverified work. If a milestone misses its check, fix before moving on — do not parallel-track later milestones on an unverified base.
 
@@ -293,6 +295,7 @@ Checkpoint rule: we stop and demo at each milestone exit check rather than accum
 | Browser test matrix                     | M6                                          | Latest Chrome/Edge, Firefox, Safari; iOS Safari + Android Chrome at phone widths |
 | VM size/OS image                        | M6                                          | Ubuntu LTS, B2s or equivalent                                                    |
 | Application-level backup encryption     | M6 (can defer past launch only consciously) | Default: private Blob only; revisit if threat model changes                      |
+| Post-launch infra evolution             | M8 (optional, post-launch)                  | Re-evaluate after real usage: VM + Docker/Litestream vs. Container Apps + Azure PostgreSQL |
 
 ## 12. Scope guardrails (restated from PRD §9 / CONTEXT §7)
 
