@@ -10,7 +10,9 @@
 	const navItems = [
 		{ href: '/' as const, label: en.nav.register },
 		{ href: '/accounts' as const, label: en.nav.accounts },
-		{ href: '/tags' as const, label: en.nav.tags }
+		{ href: '/tags' as const, label: en.nav.tags },
+		{ href: '/payees' as const, label: en.nav.payees },
+		{ href: '/categories' as const, label: en.nav.categories }
 	];
 
 	function isCurrent(href: string): boolean {

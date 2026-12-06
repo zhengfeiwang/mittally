@@ -8,6 +8,25 @@ export function requireCsrfHeader(request: Request): void {
 	}
 }
 
+export function getIdempotencyKey(request: Request): string | undefined {
+	return request.headers.get('idempotency-key')?.trim() || undefined;
+}
+
+export function requireIfVersion(request: Request, fallbackVersion?: number): number {
+	const header = request.headers.get('if-version');
+	if (header !== null) {
+		const parsed = Number(header);
+		if (!Number.isInteger(parsed) || parsed < 1) {
+			throw new AppError('VALIDATION', 'Invalid If-Version header');
+		}
+		return parsed;
+	}
+	if (fallbackVersion !== undefined && Number.isInteger(fallbackVersion) && fallbackVersion >= 1) {
+		return fallbackVersion;
+	}
+	throw new AppError('VALIDATION', 'Missing If-Version header for update');
+}
+
 export async function parseJsonBody(request: Request): Promise<unknown> {
 	try {
 		return await request.json();
@@ -23,7 +42,8 @@ export function handleApiError(err: unknown): Response {
 				error: {
 					code: err.code,
 					message: err.message,
-					...(err.fieldErrors ? { fieldErrors: err.fieldErrors } : {})
+					...(err.fieldErrors ? { fieldErrors: err.fieldErrors } : {}),
+					...(err.current !== undefined ? { current: err.current } : {})
 				}
 			},
 			{ status: err.status }

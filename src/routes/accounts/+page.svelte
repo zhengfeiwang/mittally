@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import { ApiClientError, apiRequest } from '$lib/api';
-	import { formatAccountBalance, formatCny } from '$lib/format';
+	import { fenToDecimalString, formatAccountBalance, formatCny } from '$lib/format';
 	import { en } from '$lib/strings/en';
 	import {
 		ACCOUNT_TYPES_BY_CLASS,
@@ -25,7 +25,14 @@
 	let saving = $state(false);
 	let formError = $state<string | null>(null);
 	let fieldErrors = $state<Record<string, string>>({});
-	let createdNotice = $state<string | null>(null);
+	let notice = $state<string | null>(null);
+
+	let renamingId = $state<string | null>(null);
+	let renameValue = $state('');
+
+	let editingOpeningId = $state<string | null>(null);
+	let editOpeningDate = $state('');
+	let editOpeningBalance = $state('0.00');
 
 	let validTypes = $derived(ACCOUNT_TYPES_BY_CLASS[accountClass]);
 
@@ -49,7 +56,7 @@
 		saving = true;
 		formError = null;
 		fieldErrors = {};
-		createdNotice = null;
+		notice = null;
 
 		try {
 			await apiRequest<{ account: AccountSummary }>('/api/accounts', {
@@ -65,7 +72,7 @@
 
 			name = '';
 			openingBalance = '0.00';
-			createdNotice = en.accounts.createdNotice;
+			notice = en.accounts.createdNotice;
 			await invalidateAll();
 		} catch (err) {
 			if (err instanceof ApiClientError) {
@@ -74,6 +81,90 @@
 			} else {
 				formError = en.common.genericError;
 			}
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function commitRename(id: string): Promise<void> {
+		saving = true;
+		formError = null;
+		notice = null;
+		try {
+			await apiRequest(`/api/accounts/${id}`, { method: 'PATCH', body: { name: renameValue } });
+			renamingId = null;
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		} finally {
+			saving = false;
+		}
+	}
+
+	function startEditOpening(acc: AccountSummary): void {
+		editingOpeningId = acc.id;
+		editOpeningDate = acc.openingDate ?? data.today;
+		editOpeningBalance = fenToDecimalString(acc.openingBalance);
+		renamingId = null;
+		formError = null;
+	}
+
+	async function commitOpening(id: string): Promise<void> {
+		saving = true;
+		formError = null;
+		notice = null;
+		try {
+			await apiRequest(`/api/accounts/${id}/opening-balance`, {
+				method: 'PUT',
+				body: { openingDate: editOpeningDate, openingBalance: editOpeningBalance }
+			});
+			editingOpeningId = null;
+			notice = 'Opening balance updated.';
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function toggleArchive(acc: AccountSummary): Promise<void> {
+		if (
+			!acc.archived &&
+			acc.balance !== 0 &&
+			!confirm(
+				`"${acc.name}" has a nonzero balance (${formatAccountBalance(acc.balance, acc.class)}). Archiving hides it from new entries without zeroing the balance. Continue?`
+			)
+		) {
+			return;
+		}
+		saving = true;
+		formError = null;
+		notice = null;
+		try {
+			const res = await apiRequest<{ account: AccountSummary; warning?: string }>(
+				`/api/accounts/${acc.id}/${acc.archived ? 'restore' : 'archive'}`,
+				{ method: 'POST' }
+			);
+			notice = res.warning ?? (acc.archived ? 'Account restored.' : 'Account archived.');
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function removeAccount(acc: AccountSummary): Promise<void> {
+		if (!confirm(`Delete account "${acc.name}"?`)) return;
+		saving = true;
+		formError = null;
+		notice = null;
+		try {
+			await apiRequest(`/api/accounts/${acc.id}`, { method: 'DELETE' });
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -96,8 +187,8 @@
 	{#if formError}
 		<div class="alert alert-error" role="alert">{formError}</div>
 	{/if}
-	{#if createdNotice}
-		<div class="alert alert-success" role="status">{createdNotice}</div>
+	{#if notice}
+		<div class="alert alert-success" role="status">{notice}</div>
 	{/if}
 
 	<form onsubmit={handleSubmit} novalidate>
@@ -218,21 +309,114 @@
 								<th>{en.accounts.typeLabel}</th>
 								<th>{en.accounts.openingDateLabel}</th>
 								<th class="num">Balance</th>
+								<th>{en.common.actions}</th>
 							</tr>
 						</thead>
 						<tbody>
 							{#each group.items as acc (acc.id)}
 								<tr>
 									<td>
-										{acc.name}
-										{#if acc.archived}
-											<span class="badge">{en.common.archived}</span>
+										{#if renamingId === acc.id}
+											<div class="tag-input-row">
+												<input type="text" aria-label="New account name" bind:value={renameValue} />
+												<button
+													type="button"
+													class="btn btn-primary btn-sm"
+													disabled={saving}
+													onclick={() => commitRename(acc.id)}
+												>
+													{en.common.save}
+												</button>
+												<button
+													type="button"
+													class="btn btn-sm"
+													onclick={() => (renamingId = null)}
+												>
+													{en.common.cancel}
+												</button>
+											</div>
+										{:else}
+											{acc.name}
+											{#if acc.archived}
+												<span class="badge">{en.common.archived}</span>
+											{/if}
+										{/if}
+
+										{#if editingOpeningId === acc.id}
+											<div class="form-grid" style="margin-top: 0.5rem;">
+												<input type="date" aria-label="Opening date" bind:value={editOpeningDate} />
+												<input
+													type="text"
+													inputmode="decimal"
+													aria-label="Opening balance"
+													bind:value={editOpeningBalance}
+												/>
+												<div class="tag-row">
+													<button
+														type="button"
+														class="btn btn-primary btn-sm"
+														disabled={saving}
+														onclick={() => commitOpening(acc.id)}
+													>
+														{en.common.save}
+													</button>
+													<button
+														type="button"
+														class="btn btn-sm"
+														onclick={() => (editingOpeningId = null)}
+													>
+														{en.common.cancel}
+													</button>
+												</div>
+											</div>
 										{/if}
 									</td>
 									<td>{en.accountTypes[acc.type]}</td>
 									<td class="num">{acc.openingDate ?? en.common.none}</td>
 									<td class={`num ${acc.balance < 0 ? 'negative' : ''}`}>
 										{formatAccountBalance(acc.balance, acc.class)}
+									</td>
+									<td>
+										<div class="tag-row">
+											<button
+												type="button"
+												class="btn btn-sm"
+												disabled={saving}
+												onclick={() => {
+													renamingId = acc.id;
+													renameValue = acc.name;
+													editingOpeningId = null;
+												}}
+											>
+												{en.common.rename}
+											</button>
+											{#if !acc.archived}
+												<button
+													type="button"
+													class="btn btn-sm"
+													disabled={saving}
+													onclick={() => startEditOpening(acc)}
+												>
+													{en.accounts.editOpeningButton}
+												</button>
+											{/if}
+											<button
+												type="button"
+												class="btn btn-sm"
+												disabled={saving}
+												onclick={() => toggleArchive(acc)}
+											>
+												{acc.archived ? en.common.restore : en.common.archive}
+											</button>
+											<button
+												type="button"
+												class="btn btn-sm"
+												disabled={saving}
+												onclick={() => removeAccount(acc)}
+											>
+												{en.common.delete}
+											</button>
+										</div>
 									</td>
 								</tr>
 							{/each}

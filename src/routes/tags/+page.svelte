@@ -4,7 +4,7 @@
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import { formatCny, formatSignedCny } from '$lib/format';
 	import { en } from '$lib/strings/en';
-	import type { TagRef } from '$lib/types';
+	import type { TagRef, TagWithSummary } from '$lib/types';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -13,6 +13,9 @@
 	let saving = $state(false);
 	let formError = $state<string | null>(null);
 	let fieldErrors = $state<Record<string, string>>({});
+
+	let renamingId = $state<string | null>(null);
+	let renameValue = $state('');
 
 	async function handleSubmit(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
@@ -36,6 +39,49 @@
 			} else {
 				formError = en.common.genericError;
 			}
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function commitRename(id: string): Promise<void> {
+		saving = true;
+		formError = null;
+		try {
+			await apiRequest(`/api/tags/${id}`, { method: 'PATCH', body: { name: renameValue } });
+			renamingId = null;
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function toggleArchive(tag: TagWithSummary): Promise<void> {
+		saving = true;
+		formError = null;
+		try {
+			await apiRequest(`/api/tags/${tag.id}/${tag.archived ? 'restore' : 'archive'}`, {
+				method: 'POST'
+			});
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function removeTag(tag: TagWithSummary): Promise<void> {
+		if (!confirm(`Delete unused tag "${tag.name}"?`)) return;
+		saving = true;
+		formError = null;
+		try {
+			await apiRequest(`/api/tags/${tag.id}`, { method: 'DELETE' });
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -93,15 +139,33 @@
 						<th class="num">{en.common.moneyOut}</th>
 						<th class="num">{en.common.moneyIn}</th>
 						<th class="num">{en.common.signedNet}</th>
+						<th>{en.common.actions}</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each data.tags as tag (tag.id)}
 						<tr>
 							<td>
-								<a href={resolve('/tags/[id]', { id: tag.id })}>{tag.name}</a>
-								{#if tag.archived}
-									<span class="badge">{en.common.archived}</span>
+								{#if renamingId === tag.id}
+									<div class="tag-input-row">
+										<input type="text" aria-label="New tag name" bind:value={renameValue} />
+										<button
+											type="button"
+											class="btn btn-primary btn-sm"
+											disabled={saving}
+											onclick={() => commitRename(tag.id)}
+										>
+											{en.common.save}
+										</button>
+										<button type="button" class="btn btn-sm" onclick={() => (renamingId = null)}>
+											{en.common.cancel}
+										</button>
+									</div>
+								{:else}
+									<a href={resolve('/tags/[id]', { id: tag.id })}>{tag.name}</a>
+									{#if tag.archived}
+										<span class="badge">{en.common.archived}</span>
+									{/if}
 								{/if}
 							</td>
 							<td class="num">{tag.summary.count} / {tag.summary.transactionCount}</td>
@@ -111,6 +175,39 @@
 								class={`num ${tag.summary.net > 0 ? 'positive' : tag.summary.net < 0 ? 'negative' : ''}`}
 							>
 								{formatSignedCny(tag.summary.net)}
+							</td>
+							<td>
+								<div class="tag-row">
+									<button
+										type="button"
+										class="btn btn-sm"
+										disabled={saving}
+										onclick={() => {
+											renamingId = tag.id;
+											renameValue = tag.name;
+										}}
+									>
+										{en.common.rename}
+									</button>
+									<button
+										type="button"
+										class="btn btn-sm"
+										disabled={saving}
+										onclick={() => toggleArchive(tag)}
+									>
+										{tag.archived ? en.common.restore : en.common.archive}
+									</button>
+									{#if tag.usageCount === 0}
+										<button
+											type="button"
+											class="btn btn-sm"
+											disabled={saving}
+											onclick={() => removeTag(tag)}
+										>
+											{en.common.delete}
+										</button>
+									{/if}
+								</div>
 							</td>
 						</tr>
 					{/each}

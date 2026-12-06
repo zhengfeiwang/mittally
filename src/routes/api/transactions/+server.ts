@@ -1,9 +1,24 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { getDb } from '$lib/server/db/connection';
-import { handleApiError, parseJsonBody, requireCsrfHeader } from '$lib/server/http';
+import {
+	getIdempotencyKey,
+	handleApiError,
+	parseJsonBody,
+	requireCsrfHeader
+} from '$lib/server/http';
+import { runIdempotent } from '$lib/server/services/idempotency';
 import { createTransaction, listTransactions } from '$lib/server/services/transactions';
 import type { RequestHandler } from './$types';
+
+const lineSchema = z.object({
+	direction: z.enum(['out', 'in']).optional(),
+	amount: z.string(),
+	categoryId: z.string().nullable().optional(),
+	memo: z.string().nullable().optional(),
+	tagIds: z.array(z.string()).optional(),
+	newTagNames: z.array(z.string()).optional()
+});
 
 const createTransactionSchema = z.object({
 	accountId: z.string(),
@@ -12,24 +27,38 @@ const createTransactionSchema = z.object({
 	amount: z.string(),
 	payee: z.string().optional(),
 	notes: z.string().optional(),
+	categoryId: z.string().nullable().optional(),
 	tagIds: z.array(z.string()).optional(),
-	newTagNames: z.array(z.string()).optional()
+	newTagNames: z.array(z.string()).optional(),
+	lines: z.array(lineSchema).optional()
 });
 
 export const GET: RequestHandler = ({ url }) => {
 	try {
-		const accountId = url.searchParams.get('accountId') || undefined;
+		const accountIds = url.searchParams.getAll('accountId').filter(Boolean);
+		const categoryId = url.searchParams.get('categoryId') || undefined;
+		const payeeId = url.searchParams.get('payeeId') || undefined;
 		const dateFrom = url.searchParams.get('dateFrom') || undefined;
 		const dateTo = url.searchParams.get('dateTo') || undefined;
 		const tagParam = url.searchParams.getAll('tagId').filter(Boolean);
 		const tagMode = url.searchParams.get('tagMode') === 'all' ? 'all' : 'any';
+		const untagged = url.searchParams.get('untagged') === 'true';
+		const dir = url.searchParams.get('direction');
+		const direction = dir === 'in' || dir === 'out' ? dir : undefined;
+		const q = url.searchParams.get('q') || undefined;
+
 		return json(
 			listTransactions(getDb(), {
-				accountId,
+				accountIds: accountIds.length > 0 ? accountIds : undefined,
+				categoryId,
+				payeeId,
 				dateFrom,
 				dateTo,
 				tagIds: tagParam.length > 0 ? tagParam : undefined,
-				tagMode
+				tagMode,
+				untagged,
+				direction,
+				q
 			})
 		);
 	} catch (err) {
@@ -41,8 +70,11 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = createTransactionSchema.parse(await parseJsonBody(request));
-		const transaction = createTransaction(getDb(), body);
-		return json({ transaction }, { status: 201 });
+		const db = getDb();
+		const result = runIdempotent(db, getIdempotencyKey(request), 201, () => ({
+			transaction: createTransaction(db, body)
+		}));
+		return json(result.body, { status: result.status });
 	} catch (err) {
 		return handleApiError(err);
 	}

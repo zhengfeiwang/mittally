@@ -4,7 +4,7 @@ test('M1 end-to-end: create account, record purchase & refund with inline tag, v
 	page
 }) => {
 	// 1. Start on Register (empty state prompts to create an account)
-	await page.goto('/');
+	await page.goto('/', { waitUntil: 'networkidle' });
 	await expect(page.getByRole('link', { name: 'Go to Accounts' })).toBeVisible();
 
 	// 2. Create a Cash (Debit card) account with opening balance 500.00
@@ -20,23 +20,24 @@ test('M1 end-to-end: create account, record purchase & refund with inline tag, v
 
 	// 3. Go to Register and record a purchase of 100.00 with an inline tag "Trip2026"
 	await page.getByRole('link', { name: 'Register' }).click();
-	await page.getByLabel('Amount (CNY)').fill('100.00');
-	await page.getByLabel('Payee').fill('Hotel');
-	await page.getByRole('textbox', { name: 'Tags' }).fill('Trip2026');
-	await page.getByRole('button', { name: 'Add tag' }).click();
-	await page.getByRole('button', { name: 'Record transaction' }).click();
+	const entryForm = page.getByRole('region', { name: 'Record transaction' });
+	await entryForm.getByLabel('Amount (CNY)').fill('100.00');
+	await entryForm.getByLabel('Payee').fill('Hotel');
+	await entryForm.getByRole('textbox', { name: 'Tags' }).fill('Trip2026');
+	await entryForm.getByRole('button', { name: 'Add tag' }).click();
+	await entryForm.getByRole('button', { name: 'Record transaction' }).click();
 
-	await expect(page.getByRole('cell', { name: 'Hotel' })).toBeVisible();
+	await expect(page.getByRole('cell', { name: 'Hotel', exact: true })).toBeVisible();
 	await expect(page.getByRole('cell', { name: '-¥100.00' })).toBeVisible();
 
 	// 4. Record a refund of 20.00 with the same tag (case-variant "trip2026" selects existing)
-	await page.getByRole('radiogroup', { name: 'Direction' }).getByText('Money in').click();
-	await page.getByLabel('Amount (CNY)').fill('20.00');
-	await page.getByLabel('Payee').fill('Hotel');
-	await page.getByRole('textbox', { name: 'Tags' }).fill('trip2026');
-	await expect(page.getByText('Will select existing tag "Trip2026"')).toBeVisible();
-	await page.getByRole('button', { name: 'Add tag' }).click();
-	await page.getByRole('button', { name: 'Record transaction' }).click();
+	await entryForm.getByRole('radiogroup', { name: 'Direction' }).getByText('Money in').click();
+	await entryForm.getByLabel('Amount (CNY)').fill('20.00');
+	await entryForm.getByLabel('Payee').fill('Hotel');
+	await entryForm.getByRole('textbox', { name: 'Tags' }).fill('trip2026');
+	await expect(entryForm.getByText('Will select existing tag "Trip2026"')).toBeVisible();
+	await entryForm.getByRole('button', { name: 'Add tag' }).click();
+	await entryForm.getByRole('button', { name: 'Record transaction' }).click();
 
 	await expect(page.getByRole('cell', { name: '+¥20.00' })).toBeVisible();
 

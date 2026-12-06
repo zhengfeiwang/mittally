@@ -10,17 +10,19 @@ export class AppError extends Error {
 	readonly code: ErrorCode;
 	readonly status: number;
 	readonly fieldErrors?: Record<string, string>;
+	readonly current?: unknown;
 
 	constructor(
 		code: ErrorCode,
 		message: string,
-		options?: { status?: number; fieldErrors?: Record<string, string> }
+		options?: { status?: number; fieldErrors?: Record<string, string>; current?: unknown }
 	) {
 		super(message);
 		this.name = 'AppError';
 		this.code = code;
 		this.status = options?.status ?? defaultStatus(code);
 		this.fieldErrors = options?.fieldErrors;
+		this.current = options?.current;
 	}
 }
 

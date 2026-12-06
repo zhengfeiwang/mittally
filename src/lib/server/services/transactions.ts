@@ -14,10 +14,21 @@ import type {
 } from '../../types.ts';
 import { isOrdinary, summarize } from '../domain/activity.ts';
 import { isFutureDate, isValidDate, todayShanghai } from '../domain/dates.ts';
-import { parseFen } from '../domain/money.ts';
-import { validateEntityName } from '../domain/names.ts';
+import { formatFen, parseFen } from '../domain/money.ts';
 import { AppError } from './errors.ts';
+import { findOrCreatePayee } from './payees.ts';
 import { findOrCreateTag, getTag } from './tags.ts';
+
+export interface TransactionLineInput {
+	/** Direction of this line. Defaults to the parent transaction's direction when omitted. */
+	direction?: MoneyDirection;
+	/** Positive decimal string (or signed if direction is omitted). */
+	amount: string;
+	categoryId?: string | null;
+	memo?: string | null;
+	tagIds?: string[];
+	newTagNames?: string[];
+}
 
 export interface CreateTransactionInput {
 	accountId: string;
@@ -26,14 +37,29 @@ export interface CreateTransactionInput {
 	amount: string;
 	payee?: string;
 	notes?: string;
+	/** Single-line shorthand (used when `lines` is omitted). */
+	categoryId?: string | null;
 	tagIds?: string[];
 	newTagNames?: string[];
+	/** Split lines (SPL-01..03). When provided, line amounts must sum to the transaction total. */
+	lines?: TransactionLineInput[];
+}
+
+export interface TransactionWriteHooks {
+	/** Test-only hook invoked inside the transaction after writing the header, before lines. */
+	afterHeaderWrite?: () => void;
 }
 
 export interface TransactionFilter {
 	accountId?: string;
+	accountIds?: string[];
+	categoryId?: string;
+	payeeId?: string;
 	tagIds?: string[];
 	tagMode?: 'any' | 'all';
+	untagged?: boolean;
+	direction?: MoneyDirection;
+	q?: string;
 	dateFrom?: string;
 	dateTo?: string;
 }
@@ -51,6 +77,8 @@ interface TransactionHeaderRow {
 	notes: string | null;
 	cleared: ClearedState;
 	transfer_id: string | null;
+	counterpart_account_id: string | null;
+	counterpart_account_name: string | null;
 	version: number;
 }
 
@@ -71,27 +99,30 @@ interface LineTagRow {
 	tag_archived: number;
 }
 
-function resolvePayeeId(db: Database.Database, rawPayee: string, nowIso: string): string | null {
-	const trimmed = rawPayee.trim();
-	if (!trimmed) return null;
-	const validated = validateEntityName(trimmed, 'Payee');
-	if (!validated.ok) {
-		throw new AppError('VALIDATION', validated.error, {
-			fieldErrors: { payee: validated.error }
-		});
-	}
-	const existing = db
-		.prepare('SELECT id FROM payees WHERE name_normalized = ?')
-		.get(validated.normalized) as { id: string } | undefined;
-	if (existing) return existing.id;
-
-	const id = randomUUID();
-	db.prepare(
-		`INSERT INTO payees (id, name, name_normalized, last_category_id, archived, created_at, updated_at)
-		 VALUES (?, ?, ?, NULL, 0, ?, ?)`
-	).run(id, validated.display, validated.normalized, nowIso, nowIso);
-	return id;
-}
+const SELECT_TRANSACTION_HEADERS = `
+	SELECT
+		t.id,
+		t.account_id,
+		a.name AS account_name,
+		a.class AS account_class,
+		t.date,
+		t.amount,
+		t.kind,
+		t.payee_id,
+		p.name AS payee_name,
+		t.notes,
+		t.cleared,
+		t.transfer_id,
+		cp.account_id AS counterpart_account_id,
+		cpa.name AS counterpart_account_name,
+		t.version
+	FROM transactions t
+	JOIN accounts a ON a.id = t.account_id
+	LEFT JOIN payees p ON p.id = t.payee_id
+	LEFT JOIN transactions cp
+		ON cp.transfer_id = t.transfer_id AND t.transfer_id IS NOT NULL AND cp.id <> t.id
+	LEFT JOIN accounts cpa ON cpa.id = cp.account_id
+`;
 
 function hydrateTransactions(
 	db: Database.Database,
@@ -171,31 +202,40 @@ function hydrateTransactions(
 		notes: h.notes,
 		cleared: h.cleared,
 		transferId: h.transfer_id,
+		counterpartAccountId: h.counterpart_account_id,
+		counterpartAccountName: h.counterpart_account_name,
 		version: h.version,
 		lines: linesByTxn.get(h.id) ?? []
 	}));
 }
 
-export function createTransaction(
+interface PreparedLine {
+	amount: number;
+	categoryId: string | null;
+	memo: string | null;
+	tagIds: string[];
+	newTagNames: string[];
+}
+
+function validateAndPrepareOrdinary(
 	db: Database.Database,
 	input: CreateTransactionInput,
-	now: Date = new Date()
-): TransactionView {
+	now: Date,
+	allowedArchivedCategories: Set<string>
+): { date: string; signedFen: number; notes: string | null; lines: PreparedLine[] } {
 	const fieldErrors: Record<string, string> = {};
 
 	if (!input.accountId) {
 		fieldErrors.accountId = 'Account is required';
 	}
-
 	if (input.direction !== 'in' && input.direction !== 'out') {
 		fieldErrors.direction = 'Direction must be money in or money out';
 	}
 
-	const rawAmount = (input.amount ?? '').trim();
-	const parsedAmount = parseFen(rawAmount);
-	if (!parsedAmount.ok) {
-		fieldErrors.amount = parsedAmount.error;
-	} else if (parsedAmount.fen <= 0) {
+	const parsedTotal = parseFen((input.amount ?? '').trim());
+	if (!parsedTotal.ok) {
+		fieldErrors.amount = parsedTotal.error;
+	} else if (parsedTotal.fen <= 0) {
 		fieldErrors.amount = 'Amount must be greater than zero';
 	}
 
@@ -206,7 +246,7 @@ export function createTransaction(
 		fieldErrors.date = 'Future dates are not allowed for recorded entries';
 	}
 
-	if (Object.keys(fieldErrors).length > 0) {
+	if (Object.keys(fieldErrors).length > 0 || !parsedTotal.ok) {
 		throw new AppError('VALIDATION', 'Please fix the highlighted fields', { fieldErrors });
 	}
 
@@ -219,7 +259,7 @@ export function createTransaction(
 		});
 	}
 	if (account.archived === 1) {
-		throw new AppError('VALIDATION', 'Reopen this archived account before adding entries', {
+		throw new AppError('VALIDATION', 'Reopen this archived account before changing its entries', {
 			fieldErrors: { accountId: 'Account is archived' }
 		});
 	}
@@ -241,41 +281,162 @@ export function createTransaction(
 		);
 	}
 
-	if (!parsedAmount.ok) {
-		throw new AppError('VALIDATION', 'Invalid amount');
+	const signedFen = input.direction === 'out' ? -parsedTotal.fen : parsedTotal.fen;
+
+	let preparedLines: PreparedLine[];
+	if (input.lines && input.lines.length > 0) {
+		preparedLines = [];
+		let sum = 0;
+		for (let i = 0; i < input.lines.length; i++) {
+			const line = input.lines[i];
+			const parsedLine = parseFen((line.amount ?? '').trim());
+			if (!parsedLine.ok) {
+				fieldErrors[`lines.${i}.amount`] = parsedLine.error;
+				continue;
+			}
+			let lineFen: number;
+			if (line.direction) {
+				if (parsedLine.fen <= 0) {
+					fieldErrors[`lines.${i}.amount`] = 'Line amount must be greater than zero';
+					continue;
+				}
+				lineFen = line.direction === 'out' ? -parsedLine.fen : parsedLine.fen;
+			} else {
+				if (parsedLine.fen === 0) {
+					fieldErrors[`lines.${i}.amount`] = 'Line amount cannot be zero';
+					continue;
+				}
+				// If user typed a positive amount without per-line direction, apply parent direction.
+				lineFen =
+					parsedLine.fen > 0 && !line.amount.trim().startsWith('+')
+						? input.direction === 'out'
+							? -parsedLine.fen
+							: parsedLine.fen
+						: parsedLine.fen;
+			}
+			sum += lineFen;
+			preparedLines.push({
+				amount: lineFen,
+				categoryId: line.categoryId || null,
+				memo: line.memo?.trim() ? line.memo.trim() : null,
+				tagIds: line.tagIds ?? [],
+				newTagNames: line.newTagNames ?? []
+			});
+		}
+
+		if (Object.keys(fieldErrors).length > 0) {
+			throw new AppError('VALIDATION', 'Please fix the split line errors', { fieldErrors });
+		}
+
+		if (sum !== signedFen) {
+			const remaining = signedFen - sum;
+			throw new AppError(
+				'VALIDATION',
+				`Split lines must add up to the transaction total (remaining: CNY ${formatFen(remaining)})`,
+				{
+					fieldErrors: {
+						lines: `Lines do not sum to total (remaining: CNY ${formatFen(remaining)})`
+					}
+				}
+			);
+		}
+	} else {
+		preparedLines = [
+			{
+				amount: signedFen,
+				categoryId: input.categoryId || null,
+				memo: null,
+				tagIds: input.tagIds ?? [],
+				newTagNames: input.newTagNames ?? []
+			}
+		];
 	}
 
-	const signedFen = input.direction === 'out' ? -parsedAmount.fen : parsedAmount.fen;
+	// Validate categories exist (and are active unless already assigned on this edit).
+	for (let i = 0; i < preparedLines.length; i++) {
+		const catId = preparedLines[i].categoryId;
+		if (!catId) continue;
+		const cat = db.prepare('SELECT id, name, archived FROM categories WHERE id = ?').get(catId) as
+			{ id: string; name: string; archived: number } | undefined;
+		if (!cat) {
+			throw new AppError('VALIDATION', 'Selected category does not exist', {
+				fieldErrors: { categoryId: 'Selected category does not exist' }
+			});
+		}
+		if (cat.archived === 1 && !allowedArchivedCategories.has(cat.id)) {
+			throw new AppError('VALIDATION', `Category "${cat.name}" is archived`, {
+				fieldErrors: { categoryId: `Category "${cat.name}" is archived` }
+			});
+		}
+	}
+
 	const notes = input.notes?.trim() ? input.notes.trim() : null;
-	const txnId = randomUUID();
-	const lineId = randomUUID();
-	const timestamp = now.toISOString();
+	return { date, signedFen, notes, lines: preparedLines };
+}
 
-	db.transaction(() => {
+function writeLinesAndTags(
+	db: Database.Database,
+	txnId: string,
+	lines: PreparedLine[],
+	allowedArchivedTags: Set<string>,
+	now: Date
+): void {
+	const insertLine = db.prepare(
+		`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
+		 VALUES (?, ?, ?, ?, ?, ?)`
+	);
+	const insertLineTag = db.prepare(
+		'INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)'
+	);
+
+	lines.forEach((line, position) => {
 		const resolvedTagIds = new Set<string>();
-
-		for (const tagId of input.tagIds ?? []) {
+		for (const tagId of line.tagIds) {
 			const tag = getTag(db, tagId);
 			if (!tag) {
 				throw new AppError('VALIDATION', 'One or more selected tags do not exist', {
 					fieldErrors: { tags: 'Selected tag does not exist' }
 				});
 			}
-			if (tag.archived) {
+			if (tag.archived && !allowedArchivedTags.has(tag.id)) {
 				throw new AppError('VALIDATION', `Tag "${tag.name}" is archived`, {
 					fieldErrors: { tags: `Tag "${tag.name}" is archived` }
 				});
 			}
 			resolvedTagIds.add(tag.id);
 		}
-
-		for (const rawName of input.newTagNames ?? []) {
+		for (const rawName of line.newTagNames) {
 			if (!rawName.trim()) continue;
 			const { tag } = findOrCreateTag(db, rawName, now);
 			resolvedTagIds.add(tag.id);
 		}
 
-		const payeeId = input.payee ? resolvePayeeId(db, input.payee, timestamp) : null;
+		const lineId = randomUUID();
+		insertLine.run(lineId, txnId, position, line.amount, line.categoryId, line.memo);
+		for (const tagId of resolvedTagIds) {
+			insertLineTag.run(lineId, tagId);
+		}
+	});
+}
+
+export function getTransaction(db: Database.Database, id: string): TransactionView | null {
+	const header = db.prepare(`${SELECT_TRANSACTION_HEADERS} WHERE t.id = ?`).get(id) as
+		TransactionHeaderRow | undefined;
+	return header ? hydrateTransactions(db, [header])[0] : null;
+}
+
+export function createTransaction(
+	db: Database.Database,
+	input: CreateTransactionInput,
+	now: Date = new Date(),
+	hooks?: TransactionWriteHooks
+): TransactionView {
+	const { date, signedFen, notes, lines } = validateAndPrepareOrdinary(db, input, now, new Set());
+	const txnId = randomUUID();
+	const timestamp = now.toISOString();
+
+	db.transaction(() => {
+		const payeeId = input.payee?.trim() ? findOrCreatePayee(db, input.payee, now).payee.id : null;
 
 		db.prepare(
 			`INSERT INTO transactions
@@ -283,43 +444,139 @@ export function createTransaction(
 			 VALUES (?, ?, ?, ?, 'ordinary', ?, ?, 'uncleared', NULL, 1, ?, ?)`
 		).run(txnId, input.accountId, date, signedFen, payeeId, notes, timestamp, timestamp);
 
-		db.prepare(
-			`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-			 VALUES (?, ?, 0, ?, NULL, NULL)`
-		).run(lineId, txnId, signedFen);
+		hooks?.afterHeaderWrite?.();
 
-		const insertLineTag = db.prepare(
-			'INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)'
-		);
-		for (const tagId of resolvedTagIds) {
-			insertLineTag.run(lineId, tagId);
+		writeLinesAndTags(db, txnId, lines, new Set(), now);
+
+		// PAY-03: Remember last-used category for single-line entries.
+		if (payeeId && lines.length === 1 && lines[0].categoryId) {
+			db.prepare('UPDATE payees SET last_category_id = ?, updated_at = ? WHERE id = ?').run(
+				lines[0].categoryId,
+				timestamp,
+				payeeId
+			);
 		}
 	})();
 
-	const header = db
-		.prepare(
-			`SELECT
-				t.id,
-				t.account_id,
-				a.name AS account_name,
-				a.class AS account_class,
-				t.date,
-				t.amount,
-				t.kind,
-				t.payee_id,
-				p.name AS payee_name,
-				t.notes,
-				t.cleared,
-				t.transfer_id,
-				t.version
-			 FROM transactions t
-			 JOIN accounts a ON a.id = t.account_id
-			 LEFT JOIN payees p ON p.id = t.payee_id
-			 WHERE t.id = ?`
-		)
-		.get(txnId) as TransactionHeaderRow;
+	return getTransaction(db, txnId)!;
+}
 
-	return hydrateTransactions(db, [header])[0];
+export function updateTransaction(
+	db: Database.Database,
+	id: string,
+	input: CreateTransactionInput,
+	expectedVersion: number,
+	now: Date = new Date(),
+	hooks?: TransactionWriteHooks
+): TransactionView {
+	const current = getTransaction(db, id);
+	if (!current) {
+		throw new AppError('NOT_FOUND', 'Transaction not found');
+	}
+	if (current.kind === 'transfer') {
+		throw new AppError(
+			'VALIDATION',
+			'Transfers must be edited through the transfer operation so both sides stay linked.'
+		);
+	}
+	if (current.kind !== 'ordinary') {
+		throw new AppError('VALIDATION', `Cannot edit ${current.kind} entries here.`);
+	}
+	if (current.version !== expectedVersion) {
+		throw new AppError(
+			'CONFLICT',
+			'This transaction was modified elsewhere. Reload and review before saving.',
+			{ current }
+		);
+	}
+
+	const currentAccount = db
+		.prepare('SELECT archived FROM accounts WHERE id = ?')
+		.get(current.accountId) as { archived: number };
+	if (currentAccount.archived === 1) {
+		throw new AppError('VALIDATION', 'Reopen this archived account before changing its entries');
+	}
+
+	const existingCategoryIds = new Set(
+		current.lines.map((l) => l.categoryId).filter((c): c is string => Boolean(c))
+	);
+	const existingTagIds = new Set(current.lines.flatMap((l) => l.tags.map((t) => t.id)));
+
+	const { date, signedFen, notes, lines } = validateAndPrepareOrdinary(
+		db,
+		input,
+		now,
+		existingCategoryIds
+	);
+	const timestamp = now.toISOString();
+
+	db.transaction(() => {
+		let payeeId: string | null = null;
+		const trimmedPayee = input.payee?.trim() ?? '';
+		if (trimmedPayee) {
+			// Allow keeping the existing payee even if it was archived later.
+			if (
+				current.payeeId &&
+				current.payeeName &&
+				current.payeeName.trim().normalize('NFC').toLowerCase() ===
+					trimmedPayee.normalize('NFC').toLowerCase()
+			) {
+				payeeId = current.payeeId;
+			} else {
+				payeeId = findOrCreatePayee(db, trimmedPayee, now).payee.id;
+			}
+		}
+
+		db.prepare(
+			`UPDATE transactions
+			 SET account_id = ?, date = ?, amount = ?, payee_id = ?, notes = ?, version = version + 1, updated_at = ?
+			 WHERE id = ?`
+		).run(input.accountId, date, signedFen, payeeId, notes, timestamp, id);
+
+		db.prepare('DELETE FROM transaction_lines WHERE transaction_id = ?').run(id);
+
+		hooks?.afterHeaderWrite?.();
+
+		writeLinesAndTags(db, id, lines, existingTagIds, now);
+
+		if (payeeId && lines.length === 1 && lines[0].categoryId) {
+			db.prepare('UPDATE payees SET last_category_id = ?, updated_at = ? WHERE id = ?').run(
+				lines[0].categoryId,
+				timestamp,
+				payeeId
+			);
+		}
+	})();
+
+	return getTransaction(db, id)!;
+}
+
+export function deleteTransaction(db: Database.Database, id: string): void {
+	const current = getTransaction(db, id);
+	if (!current) {
+		throw new AppError('NOT_FOUND', 'Transaction not found');
+	}
+	if (current.kind === 'transfer') {
+		throw new AppError(
+			'VALIDATION',
+			'Transfers must be deleted through the transfer operation so both sides are removed.'
+		);
+	}
+	if (current.kind === 'opening_balance') {
+		throw new AppError(
+			'VALIDATION',
+			'Edit or zero the opening balance through the account opening-balance action.'
+		);
+	}
+
+	const account = db
+		.prepare('SELECT archived FROM accounts WHERE id = ?')
+		.get(current.accountId) as { archived: number };
+	if (account.archived === 1) {
+		throw new AppError('VALIDATION', 'Reopen this archived account before deleting its entries');
+	}
+
+	db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
 }
 
 export function listTransactions(
@@ -336,79 +593,97 @@ export function listTransactions(
 	if (filter.dateFrom && filter.dateTo && filter.dateFrom > filter.dateTo) {
 		fieldErrors.dateTo = 'End date must be on or after start date';
 	}
+	const tagIds = [...new Set((filter.tagIds ?? []).filter(Boolean))];
+	if (filter.untagged && tagIds.length > 0) {
+		fieldErrors.tags = 'Untagged filter cannot be combined with selected tags';
+	}
 	if (Object.keys(fieldErrors).length > 0) {
 		throw new AppError('VALIDATION', 'Invalid filter parameters', { fieldErrors });
 	}
 
-	const conditions: string[] = [];
-	const params: unknown[] = [];
+	const headerConditions: string[] = [];
+	const headerParams: unknown[] = [];
 
-	if (filter.accountId) {
-		conditions.push('t.account_id = ?');
-		params.push(filter.accountId);
+	const accountIds = [
+		...new Set([...(filter.accountIds ?? []), ...(filter.accountId ? [filter.accountId] : [])])
+	].filter(Boolean);
+	if (accountIds.length > 0) {
+		const ph = accountIds.map(() => '?').join(', ');
+		headerConditions.push(`t.account_id IN (${ph})`);
+		headerParams.push(...accountIds);
+	}
+	if (filter.payeeId) {
+		headerConditions.push('t.payee_id = ?');
+		headerParams.push(filter.payeeId);
 	}
 	if (filter.dateFrom) {
-		conditions.push('t.date >= ?');
-		params.push(filter.dateFrom);
+		headerConditions.push('t.date >= ?');
+		headerParams.push(filter.dateFrom);
 	}
 	if (filter.dateTo) {
-		conditions.push('t.date <= ?');
-		params.push(filter.dateTo);
+		headerConditions.push('t.date <= ?');
+		headerParams.push(filter.dateTo);
+	}
+	if (filter.q && filter.q.trim()) {
+		const pattern = `%${filter.q.trim().toLowerCase()}%`;
+		headerConditions.push(
+			"(LOWER(COALESCE(p.name, '')) LIKE ? OR LOWER(COALESCE(t.notes, '')) LIKE ?)"
+		);
+		headerParams.push(pattern, pattern);
 	}
 
-	const tagIds = (filter.tagIds ?? []).filter(Boolean);
-	const tagMode = filter.tagMode ?? 'any';
+	// Line-level predicates (evaluated per line for splits, categories, tags, direction).
+	const lineConditions: string[] = [];
+	const lineParams: unknown[] = [];
 
-	let lineTagPredicate = '';
-	const lineTagParams: unknown[] = [];
-	if (tagIds.length > 0) {
+	if (filter.categoryId === 'uncategorized') {
+		lineConditions.push('l.category_id IS NULL');
+	} else if (filter.categoryId) {
+		lineConditions.push('l.category_id = ?');
+		lineParams.push(filter.categoryId);
+	}
+
+	if (filter.direction === 'in') {
+		lineConditions.push('l.amount > 0');
+	} else if (filter.direction === 'out') {
+		lineConditions.push('l.amount < 0');
+	}
+
+	const tagMode = filter.tagMode ?? 'any';
+	if (filter.untagged) {
+		lineConditions.push('NOT EXISTS (SELECT 1 FROM line_tags lt WHERE lt.line_id = l.id)');
+	} else if (tagIds.length > 0) {
 		const ph = tagIds.map(() => '?').join(', ');
 		if (tagMode === 'all') {
-			lineTagPredicate = `l.id IN (
+			lineConditions.push(`l.id IN (
 				SELECT line_id FROM line_tags
 				WHERE tag_id IN (${ph})
 				GROUP BY line_id
 				HAVING COUNT(DISTINCT tag_id) = ?
-			)`;
-			lineTagParams.push(...tagIds, tagIds.length);
+			)`);
+			lineParams.push(...tagIds, tagIds.length);
 		} else {
-			lineTagPredicate = `EXISTS (
+			lineConditions.push(`EXISTS (
 				SELECT 1 FROM line_tags lt
 				WHERE lt.line_id = l.id AND lt.tag_id IN (${ph})
-			)`;
-			lineTagParams.push(...tagIds);
+			)`);
+			lineParams.push(...tagIds);
 		}
 	}
 
-	const txnConditions = [...conditions];
-	const txnParams = [...params];
-	if (lineTagPredicate) {
+	const txnConditions = [...headerConditions];
+	const txnParams = [...headerParams];
+	if (lineConditions.length > 0) {
 		txnConditions.push(
-			`EXISTS (SELECT 1 FROM transaction_lines l WHERE l.transaction_id = t.id AND ${lineTagPredicate})`
+			`EXISTS (SELECT 1 FROM transaction_lines l WHERE l.transaction_id = t.id AND ${lineConditions.join(' AND ')})`
 		);
-		txnParams.push(...lineTagParams);
+		txnParams.push(...lineParams);
 	}
 
 	const whereClause = txnConditions.length > 0 ? `WHERE ${txnConditions.join(' AND ')}` : '';
 	const headers = db
 		.prepare(
-			`SELECT
-				t.id,
-				t.account_id,
-				a.name AS account_name,
-				a.class AS account_class,
-				t.date,
-				t.amount,
-				t.kind,
-				t.payee_id,
-				p.name AS payee_name,
-				t.notes,
-				t.cleared,
-				t.transfer_id,
-				t.version
-			 FROM transactions t
-			 JOIN accounts a ON a.id = t.account_id
-			 LEFT JOIN payees p ON p.id = t.payee_id
+			`${SELECT_TRANSACTION_HEADERS}
 			 ${whereClause}
 			 ORDER BY t.date DESC, t.id DESC`
 		)
@@ -416,34 +691,29 @@ export function listTransactions(
 
 	const transactions = hydrateTransactions(db, headers);
 
-	// Activity summary covers matching ordinary lines only (PRD §6.2 & §6.4).
-	const summaryConditions = ["t.kind = 'ordinary'", ...conditions];
-	const summaryParams = [...params];
-	if (lineTagPredicate) {
-		summaryConditions.push(lineTagPredicate);
-		summaryParams.push(...lineTagParams);
-	}
+	// Activity summary aggregates matching ordinary lines only (PRD v2 §6.2 & §6.4).
+	const summaryConditions = ["t.kind = 'ordinary'", ...headerConditions, ...lineConditions];
+	const summaryParams = [...headerParams, ...lineParams];
 	const matchingOrdinaryLines = db
 		.prepare(
 			`SELECT l.amount AS amount, l.transaction_id AS transactionId
 			 FROM transaction_lines l
 			 JOIN transactions t ON t.id = l.transaction_id
+			 LEFT JOIN payees p ON p.id = t.payee_id
 			 WHERE ${summaryConditions.join(' AND ')}`
 		)
 		.all(...summaryParams) as { amount: number; transactionId: string }[];
 
 	const summary: ActivitySummary = summarize(matchingOrdinaryLines);
 
-	// Sanity guarantee: ordinary filter matches domain helper
 	void isOrdinary;
-
 	return { transactions, summary };
 }
 
 export function getTagDetail(
 	db: Database.Database,
 	tagId: string,
-	filter: Omit<TransactionFilter, 'tagIds' | 'tagMode'> = {}
+	filter: Omit<TransactionFilter, 'tagIds' | 'tagMode' | 'untagged'> = {}
 ): TagDetailResponse {
 	const tag = getTag(db, tagId);
 	if (!tag) {

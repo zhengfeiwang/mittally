@@ -1,6 +1,27 @@
 import type { AccountClass } from './types.ts';
 import { en } from './strings/en.ts';
 
+const MONEY_PATTERN = /^([+-]?)(\d+)(?:\.(\d{1,2}))?$/;
+
+/** Client-safe decimal parser returning integer fen (or null if invalid). No floats. */
+export function parseFenInput(input: string): number | null {
+	const match = MONEY_PATTERN.exec(input.trim());
+	if (!match) return null;
+	const [, sign, yuan, decimals = ''] = match;
+	const digits = (yuan + (decimals + '00').slice(0, 2)).replace(/^0+(?=\d)/, '');
+	const fen = Number(digits);
+	if (!Number.isSafeInteger(fen)) return null;
+	return sign === '-' && fen !== 0 ? -fen : fen;
+}
+
+export function fenToDecimalString(fen: number): string {
+	const sign = fen < 0 ? '-' : '';
+	const digits = String(Math.abs(fen));
+	const yuan = digits.slice(0, -2) || '0';
+	const cents = digits.slice(-2).padStart(2, '0');
+	return `${sign}${yuan}.${cents}`;
+}
+
 export function formatCny(fen: number): string {
 	const sign = fen < 0 ? '-' : '';
 	const digits = String(Math.abs(fen));

@@ -9,6 +9,7 @@ const e2eDbPath = path.join(e2eDbDir, 'e2e.sqlite');
 export default defineConfig({
 	testDir: 'tests/e2e',
 	fullyParallel: false,
+	workers: 1,
 	retries: 0,
 	reporter: 'list',
 	use: {

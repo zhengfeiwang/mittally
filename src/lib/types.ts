@@ -30,12 +30,30 @@ export interface AccountSummary {
 	balance: number;
 	clearedBalance: number;
 	openingDate: string | null;
+	openingBalance: number;
 }
 
 export interface AccountsResponse {
 	accounts: AccountSummary[];
 	combinedBalance: number;
 	includesArchived: boolean;
+}
+
+export interface CategorySummary {
+	id: string;
+	name: string;
+	archived: boolean;
+	usageCount: number;
+	summary: ActivitySummary;
+}
+
+export interface PayeeSummary {
+	id: string;
+	name: string;
+	archived: boolean;
+	lastCategoryId: string | null;
+	lastCategoryName: string | null;
+	usageCount: number;
 }
 
 export interface TagRef {
@@ -45,6 +63,7 @@ export interface TagRef {
 }
 
 export interface TagWithSummary extends TagRef {
+	usageCount: number;
 	summary: ActivitySummary;
 }
 
@@ -71,8 +90,25 @@ export interface TransactionView {
 	notes: string | null;
 	cleared: ClearedState;
 	transferId: string | null;
+	counterpartAccountId: string | null;
+	counterpartAccountName: string | null;
 	version: number;
 	lines: TransactionLineView[];
+}
+
+export interface TransferView {
+	transferId: string;
+	date: string;
+	amount: number;
+	fromAccountId: string;
+	fromAccountName: string;
+	toAccountId: string;
+	toAccountName: string;
+	notes: string | null;
+	tags: TagRef[];
+	version: number;
+	fromTransactionId: string;
+	toTransactionId: string;
 }
 
 export interface TransactionsResponse {
@@ -91,5 +127,6 @@ export interface ApiErrorBody {
 		code: string;
 		message: string;
 		fieldErrors?: Record<string, string>;
+		current?: unknown;
 	};
 }
