@@ -4,7 +4,13 @@
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import { fenToDecimalString, formatCny, formatSignedCny, parseFenInput } from '$lib/format';
 	import { en } from '$lib/strings/en';
-	import type { MoneyDirection, TransactionView, TransferView } from '$lib/types';
+	import type {
+		ClearedState,
+		MoneyDirection,
+		TransactionsResponse,
+		TransactionView,
+		TransferView
+	} from '$lib/types';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -59,7 +65,13 @@
 	let fieldErrors = $state<Record<string, string>>({});
 	let savedNotice = $state<string | null>(null);
 
-	// Register UI state: expanded splits + bulk selection
+	// Register UI state: pagination, expanded splits + bulk selection
+	let loadedMoreTransactions = $state<TransactionView[]>([]);
+	let currentNextCursor = $state<string | null>(null);
+	let currentHasMore = $state(false);
+	let loadingMore = $state(false);
+	let displayedTransactions = $derived([...data.transactions, ...loadedMoreTransactions]);
+
 	let expandedTxnIds = $state<string[]>([]);
 	let bulkSelectedIds = $state<string[]>([]);
 	let bulkTagId = $state('');
@@ -96,6 +108,9 @@
 		fTagIds = [...data.filters.tagIds];
 		fTagMode = data.filters.tagMode;
 		fUntagged = data.filters.untagged;
+		loadedMoreTransactions = [];
+		currentNextCursor = data.nextCursor;
+		currentHasMore = data.hasMore;
 	});
 
 	function normalizeLocal(input: string): string {
@@ -444,7 +459,70 @@
 
 			await invalidateAll();
 		} catch (err) {
-			if (err instanceof ApiClientError) {
+			if (err instanceof ApiClientError && err.code === 'RECONCILED_CONFIRMATION_REQUIRED') {
+				if (confirm(err.message)) {
+					try {
+						if (entryMode === 'transfer' && editingTransferId) {
+							await apiRequest(`/api/transfers/${editingTransferId}`, {
+								method: 'PATCH',
+								headers: { 'If-Version': String(editingVersion) },
+								body: {
+									fromAccountId,
+									toAccountId,
+									date,
+									amount,
+									notes,
+									tagIds: selectedTagIds,
+									newTagNames: pendingNewTags,
+									confirmReconciled: true
+								}
+							});
+						} else if (editingTxnId) {
+							const retryPayload = isSplit
+								? {
+										accountId,
+										date,
+										direction,
+										amount,
+										payee,
+										notes,
+										lines: splitLines.map((l) => ({
+											direction: l.direction,
+											amount: l.amount,
+											categoryId: l.categoryId || null,
+											memo: l.memo || null,
+											tagIds: l.tagIds,
+											newTagNames: l.newTagNames
+										})),
+										confirmReconciled: true
+									}
+								: {
+										accountId,
+										date,
+										direction,
+										amount,
+										payee,
+										notes,
+										categoryId: categoryId || null,
+										tagIds: selectedTagIds,
+										newTagNames: pendingNewTags,
+										confirmReconciled: true
+									};
+							await apiRequest(`/api/transactions/${editingTxnId}`, {
+								method: 'PATCH',
+								headers: { 'If-Version': String(editingVersion) },
+								body: retryPayload
+							});
+						}
+						resetForm();
+						savedNotice = en.register.updatedNotice;
+						await invalidateAll();
+					} catch (retryErr) {
+						formError =
+							retryErr instanceof ApiClientError ? retryErr.message : en.common.genericError;
+					}
+				}
+			} else if (err instanceof ApiClientError) {
 				formError = err.message;
 				fieldErrors = err.fieldErrors;
 			} else {
@@ -452,6 +530,62 @@
 			}
 		} finally {
 			saving = false;
+		}
+	}
+
+	async function toggleCleared(txn: TransactionView): Promise<void> {
+		if (txn.kind === 'opening_balance') return;
+		const next: ClearedState = txn.cleared === 'uncleared' ? 'cleared' : 'uncleared';
+		if (
+			txn.cleared === 'reconciled' &&
+			!confirm('Revert this reconciled entry back to Uncleared?')
+		) {
+			return;
+		}
+		formError = null;
+		try {
+			await apiRequest(`/api/transactions/${txn.id}/cleared`, {
+				method: 'PATCH',
+				body: { cleared: next }
+			});
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		}
+	}
+
+	async function loadMore(): Promise<void> {
+		if (!currentNextCursor || loadingMore) return;
+		loadingMore = true;
+		try {
+			const pairs: [string, string][] = [
+				['limit', '50'],
+				['cursor', currentNextCursor]
+			];
+			if (data.filters.accountId) pairs.push(['accountId', data.filters.accountId]);
+			if (data.filters.categoryId) pairs.push(['categoryId', data.filters.categoryId]);
+			if (data.filters.payeeId) pairs.push(['payeeId', data.filters.payeeId]);
+			if (data.filters.direction) pairs.push(['direction', data.filters.direction]);
+			if (data.filters.dateFrom) pairs.push(['dateFrom', data.filters.dateFrom]);
+			if (data.filters.dateTo) pairs.push(['dateTo', data.filters.dateTo]);
+			if (data.filters.q) pairs.push(['q', data.filters.q]);
+			if (data.filters.untagged) {
+				pairs.push(['untagged', 'true']);
+			} else {
+				for (const tid of data.filters.tagIds) pairs.push(['tagId', tid]);
+				if (data.filters.tagIds.length > 0 && data.filters.tagMode === 'all') {
+					pairs.push(['tagMode', 'all']);
+				}
+			}
+			const qs = pairs
+				.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+				.join('&');
+			const res = await apiRequest<TransactionsResponse>(`/api/transactions?${qs}`);
+			loadedMoreTransactions = [...loadedMoreTransactions, ...res.transactions];
+			currentNextCursor = res.nextCursor;
+			currentHasMore = res.hasMore;
+		} finally {
+			loadingMore = false;
 		}
 	}
 
@@ -464,17 +598,28 @@
 
 		formError = null;
 		savedNotice = null;
+		const baseUrl = isTransfer ? `/api/transfers/${txn.transferId}` : `/api/transactions/${txn.id}`;
 		try {
-			if (isTransfer) {
-				await apiRequest(`/api/transfers/${txn.transferId}`, { method: 'DELETE' });
-			} else {
-				await apiRequest(`/api/transactions/${txn.id}`, { method: 'DELETE' });
-			}
+			await apiRequest(baseUrl, { method: 'DELETE' });
 			bulkSelectedIds = bulkSelectedIds.filter((id) => id !== txn.id);
 			savedNotice = en.register.deletedNotice;
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			if (err instanceof ApiClientError && err.code === 'RECONCILED_CONFIRMATION_REQUIRED') {
+				if (confirm(err.message)) {
+					try {
+						await apiRequest(`${baseUrl}?confirmReconciled=true`, { method: 'DELETE' });
+						bulkSelectedIds = bulkSelectedIds.filter((id) => id !== txn.id);
+						savedNotice = en.register.deletedNotice;
+						await invalidateAll();
+					} catch (retryErr) {
+						formError =
+							retryErr instanceof ApiClientError ? retryErr.message : en.common.genericError;
+					}
+				}
+			} else {
+				formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			}
 		}
 	}
 
@@ -1191,7 +1336,7 @@
 		{/if}
 	</div>
 
-	{#if data.transactions.length === 0}
+	{#if displayedTransactions.length === 0}
 		<p class="muted">{en.register.empty}</p>
 	{:else}
 		<div class="table-wrap">
@@ -1199,6 +1344,7 @@
 				<thead>
 					<tr>
 						<th style="width: 28px;"><span class="muted">Sel</span></th>
+						<th style="width: 34px;" title="Cleared state"><span class="muted">Clr</span></th>
 						<th>{en.common.date}</th>
 						<th>{en.common.account}</th>
 						<th>{en.common.payee}</th>
@@ -1209,7 +1355,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each data.transactions as txn (txn.id)}
+					{#each displayedTransactions as txn (txn.id)}
 						{@const tags = uniqueTags(txn)}
 						{@const isMultiLine = txn.lines.length > 1}
 						{@const isExpanded = expandedTxnIds.includes(txn.id)}
@@ -1223,6 +1369,19 @@
 										onchange={() => toggleBulkSelect(txn.id)}
 									/>
 								{/if}
+							</td>
+							<td>
+								<button
+									type="button"
+									class="badge"
+									style={`border: none; cursor: ${txn.kind === 'opening_balance' ? 'default' : 'pointer'};`}
+									title={en.reconcile.clearedStates[txn.cleared]}
+									aria-label={`${en.reconcile.clearedStates[txn.cleared]} — toggle cleared`}
+									disabled={txn.kind === 'opening_balance'}
+									onclick={() => toggleCleared(txn)}
+								>
+									{txn.cleared === 'reconciled' ? 'R' : txn.cleared === 'cleared' ? 'C' : 'U'}
+								</button>
 							</td>
 							<td class="num">{txn.date}</td>
 							<td>{txn.accountName}</td>
@@ -1309,6 +1468,7 @@
 									<td></td>
 									<td></td>
 									<td></td>
+									<td></td>
 									<td class="muted">{line.memo ?? `Line ${line.position + 1}`}</td>
 									<td>{line.categoryName ?? en.common.uncategorized}</td>
 									<td>
@@ -1333,5 +1493,14 @@
 				</tbody>
 			</table>
 		</div>
+		{#if currentHasMore}
+			<div class="actions">
+				<button type="button" class="btn btn-sm" disabled={loadingMore} onclick={loadMore}>
+					{loadingMore
+						? en.common.loading
+						: `Load more (${displayedTransactions.length} of ${data.totalCount})`}
+				</button>
+			</div>
+		{/if}
 	{/if}
 </section>

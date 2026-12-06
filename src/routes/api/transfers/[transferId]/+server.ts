@@ -19,7 +19,8 @@ const updateTransferSchema = z.object({
 	notes: z.string().optional(),
 	tagIds: z.array(z.string()).optional(),
 	newTagNames: z.array(z.string()).optional(),
-	version: z.number().int().positive().optional()
+	version: z.number().int().positive().optional(),
+	confirmReconciled: z.boolean().optional()
 });
 
 export const GET: RequestHandler = ({ params }) => {
@@ -44,10 +45,11 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 	}
 };
 
-export const DELETE: RequestHandler = ({ params, request }) => {
+export const DELETE: RequestHandler = ({ params, request, url }) => {
 	try {
 		requireCsrfHeader(request);
-		deleteTransfer(getDb(), params.transferId);
+		const confirmReconciled = url.searchParams.get('confirmReconciled') === 'true';
+		deleteTransfer(getDb(), params.transferId, { confirmReconciled });
 		return new Response(null, { status: 204 });
 	} catch (err) {
 		return handleApiError(err);

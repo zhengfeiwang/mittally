@@ -11,7 +11,8 @@ export const en = {
 		accounts: 'Accounts',
 		tags: 'Tags',
 		payees: 'Payees',
-		categories: 'Categories'
+		categories: 'Categories',
+		reports: 'Reports'
 	},
 	common: {
 		save: 'Save',
@@ -175,5 +176,45 @@ export const en = {
 		namePlaceholder: 'e.g. Groceries, Dining, Household',
 		createButton: 'Add category',
 		empty: 'No categories yet. Add flat categories to organize transaction lines.'
+	},
+	reconcile: {
+		button: 'Reconcile',
+		clearedBalance: 'Cleared balance',
+		question: (amount: string) => `Is your current balance ${amount}?`,
+		yesButton: 'Yes — reconcile',
+		noButton: 'No — enter actual balance',
+		actualBalanceLabel: 'Actual balance (CNY)',
+		differenceLabel: 'Difference',
+		clearThroughToday: 'Mark all entries through today as cleared',
+		createAdjustmentButton: 'Create reconciliation adjustment & finish',
+		historyTitle: 'Reconciliation history',
+		doneNotice: 'Account reconciled.',
+		clearedStates: {
+			uncleared: 'Uncleared',
+			cleared: 'Cleared',
+			reconciled: 'Reconciled'
+		}
+	},
+	reports: {
+		title: 'Reports',
+		presets: {
+			thisMonth: 'This month',
+			lastMonth: 'Last month',
+			thisYear: 'This year',
+			last30Days: 'Last 30 days',
+			allDates: 'All dates'
+		},
+		overviewHeading: 'Overview',
+		adjustmentsLabel: 'Reconciliation adjustments',
+		adjustmentsNote: 'Excluded from ordinary activity totals above.',
+		monthlyHeading: 'Monthly activity',
+		categoryHeading: 'Category summary',
+		tagHeading: 'Tag summary',
+		tagOverlapNote:
+			'A line with multiple tags contributes its full amount to each tag row. Individual tag rows are not additive; use the combined total below.',
+		combinedTagTotal: 'Combined matching ordinary lines',
+		exclusionNote:
+			'Activity totals include ordinary lines only (opening balances, transfers, and reconciliation adjustments are excluded). Click any row to inspect contributing entries.',
+		empty: 'No matching ordinary activity in this range.'
 	}
 } as const;

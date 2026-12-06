@@ -25,7 +25,7 @@ export const load: PageServerLoad = ({ url }) => {
 	const categories = listCategories(db, true);
 	const payees = listPayees(db, true);
 
-	const { transactions, summary } = listTransactions(db, {
+	const { transactions, summary, totalCount, nextCursor, hasMore } = listTransactions(db, {
 		accountId,
 		categoryId,
 		payeeId,
@@ -35,7 +35,8 @@ export const load: PageServerLoad = ({ url }) => {
 		tagMode,
 		untagged,
 		direction,
-		q
+		q,
+		limit: 50
 	});
 
 	return {
@@ -46,6 +47,9 @@ export const load: PageServerLoad = ({ url }) => {
 		payees,
 		transactions,
 		summary,
+		totalCount,
+		nextCursor,
+		hasMore,
 		filters: {
 			accountId: accountId ?? '',
 			categoryId: categoryId ?? '',

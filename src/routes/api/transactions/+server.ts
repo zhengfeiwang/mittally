@@ -45,7 +45,13 @@ export const GET: RequestHandler = ({ url }) => {
 		const untagged = url.searchParams.get('untagged') === 'true';
 		const dir = url.searchParams.get('direction');
 		const direction = dir === 'in' || dir === 'out' ? dir : undefined;
+		const clr = url.searchParams.get('cleared');
+		const cleared =
+			clr === 'uncleared' || clr === 'cleared' || clr === 'reconciled' ? clr : undefined;
 		const q = url.searchParams.get('q') || undefined;
+		const limitParam = url.searchParams.get('limit');
+		const limit = limitParam ? Number(limitParam) : undefined;
+		const cursor = url.searchParams.get('cursor') || undefined;
 
 		return json(
 			listTransactions(getDb(), {
@@ -58,7 +64,10 @@ export const GET: RequestHandler = ({ url }) => {
 				tagMode,
 				untagged,
 				direction,
-				q
+				cleared,
+				q,
+				limit,
+				cursor
 			})
 		);
 	} catch (err) {

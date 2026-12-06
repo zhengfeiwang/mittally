@@ -43,6 +43,8 @@ export interface CreateTransactionInput {
 	newTagNames?: string[];
 	/** Split lines (SPL-01..03). When provided, line amounts must sum to the transaction total. */
 	lines?: TransactionLineInput[];
+	/** REC-06: Required when editing amount, date, or account of a reconciled entry. */
+	confirmReconciled?: boolean;
 }
 
 export interface TransactionWriteHooks {
@@ -59,9 +61,14 @@ export interface TransactionFilter {
 	tagMode?: 'any' | 'all';
 	untagged?: boolean;
 	direction?: MoneyDirection;
+	cleared?: ClearedState;
 	q?: string;
 	dateFrom?: string;
 	dateTo?: string;
+	/** Cursor pagination: page size (optional; returns all when omitted). */
+	limit?: number;
+	/** Cursor encoded as `${date}|${id}` from a previous page's `nextCursor`. */
+	cursor?: string;
 }
 
 interface TransactionHeaderRow {
@@ -508,6 +515,19 @@ export function updateTransaction(
 		now,
 		existingCategoryIds
 	);
+
+	// REC-06: Changing amount, date, or account of a reconciled entry requires explicit confirmation.
+	if (
+		current.cleared === 'reconciled' &&
+		!input.confirmReconciled &&
+		(signedFen !== current.amount || date !== current.date || input.accountId !== current.accountId)
+	) {
+		throw new AppError(
+			'RECONCILED_CONFIRMATION_REQUIRED',
+			'This entry is reconciled. Changing its amount, date, or account will alter a reconciled balance. Confirm to proceed.'
+		);
+	}
+
 	const timestamp = now.toISOString();
 
 	db.transaction(() => {
@@ -551,7 +571,11 @@ export function updateTransaction(
 	return getTransaction(db, id)!;
 }
 
-export function deleteTransaction(db: Database.Database, id: string): void {
+export function deleteTransaction(
+	db: Database.Database,
+	id: string,
+	options?: { confirmReconciled?: boolean }
+): void {
 	const current = getTransaction(db, id);
 	if (!current) {
 		throw new AppError('NOT_FOUND', 'Transaction not found');
@@ -576,7 +600,45 @@ export function deleteTransaction(db: Database.Database, id: string): void {
 		throw new AppError('VALIDATION', 'Reopen this archived account before deleting its entries');
 	}
 
+	if (current.cleared === 'reconciled' && !options?.confirmReconciled) {
+		throw new AppError(
+			'RECONCILED_CONFIRMATION_REQUIRED',
+			'This entry is reconciled. Deleting it will alter a reconciled balance. Confirm to proceed.'
+		);
+	}
+
 	db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
+}
+
+/**
+ * TXN-09 & REC-06: Update a transaction's cleared state (uncleared / cleared / reconciled).
+ */
+export function setTransactionCleared(
+	db: Database.Database,
+	id: string,
+	cleared: ClearedState,
+	now: Date = new Date()
+): TransactionView {
+	const current = getTransaction(db, id);
+	if (!current) {
+		throw new AppError('NOT_FOUND', 'Transaction not found');
+	}
+	if (current.kind === 'opening_balance') {
+		throw new AppError('VALIDATION', 'Opening balance entries remain reconciled');
+	}
+	const account = db
+		.prepare('SELECT archived FROM accounts WHERE id = ?')
+		.get(current.accountId) as { archived: number };
+	if (account.archived === 1) {
+		throw new AppError('VALIDATION', 'Reopen this archived account before changing cleared state');
+	}
+
+	db.prepare('UPDATE transactions SET cleared = ?, updated_at = ? WHERE id = ?').run(
+		cleared,
+		now.toISOString(),
+		id
+	);
+	return getTransaction(db, id)!;
 }
 
 export function listTransactions(
@@ -623,6 +685,10 @@ export function listTransactions(
 	if (filter.dateTo) {
 		headerConditions.push('t.date <= ?');
 		headerParams.push(filter.dateTo);
+	}
+	if (filter.cleared) {
+		headerConditions.push('t.cleared = ?');
+		headerParams.push(filter.cleared);
 	}
 	if (filter.q && filter.q.trim()) {
 		const pattern = `%${filter.q.trim().toLowerCase()}%`;
@@ -681,17 +747,64 @@ export function listTransactions(
 	}
 
 	const whereClause = txnConditions.length > 0 ? `WHERE ${txnConditions.join(' AND ')}` : '';
-	const headers = db
-		.prepare(
-			`${SELECT_TRANSACTION_HEADERS}
-			 ${whereClause}
-			 ORDER BY t.date DESC, t.id DESC`
-		)
-		.all(...txnParams) as TransactionHeaderRow[];
+	const totalCount = (
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n
+				 FROM transactions t
+				 JOIN accounts a ON a.id = t.account_id
+				 LEFT JOIN payees p ON p.id = t.payee_id
+				 ${whereClause}`
+			)
+			.get(...txnParams) as { n: number }
+	).n;
 
-	const transactions = hydrateTransactions(db, headers);
+	// Cursor pagination on deterministic register order (t.date DESC, t.id DESC).
+	const pageConditions = [...txnConditions];
+	const pageParams = [...txnParams];
+	if (filter.cursor) {
+		const sep = filter.cursor.indexOf('|');
+		if (sep === -1) {
+			throw new AppError('VALIDATION', 'Invalid pagination cursor');
+		}
+		const cursorDate = filter.cursor.slice(0, sep);
+		const cursorId = filter.cursor.slice(sep + 1);
+		pageConditions.push('(t.date < ? OR (t.date = ? AND t.id < ?))');
+		pageParams.push(cursorDate, cursorDate, cursorId);
+	}
+	const pageWhere = pageConditions.length > 0 ? `WHERE ${pageConditions.join(' AND ')}` : '';
+	const limit =
+		filter.limit !== undefined && Number.isInteger(filter.limit) && filter.limit > 0
+			? Math.min(filter.limit, 200)
+			: null;
 
-	// Activity summary aggregates matching ordinary lines only (PRD v2 §6.2 & §6.4).
+	const headers = (
+		limit !== null
+			? db
+					.prepare(
+						`${SELECT_TRANSACTION_HEADERS}
+						 ${pageWhere}
+						 ORDER BY t.date DESC, t.id DESC
+						 LIMIT ?`
+					)
+					.all(...pageParams, limit + 1)
+			: db
+					.prepare(
+						`${SELECT_TRANSACTION_HEADERS}
+						 ${pageWhere}
+						 ORDER BY t.date DESC, t.id DESC`
+					)
+					.all(...pageParams)
+	) as TransactionHeaderRow[];
+
+	const hasMore = limit !== null && headers.length > limit;
+	const pageHeaders = hasMore ? headers.slice(0, limit) : headers;
+	const lastHeader = pageHeaders[pageHeaders.length - 1];
+	const nextCursor = hasMore && lastHeader ? `${lastHeader.date}|${lastHeader.id}` : null;
+
+	const transactions = hydrateTransactions(db, pageHeaders);
+
+	// Activity summary ALWAYS aggregates the full matching ordinary set independent of paging (RPT-06).
 	const summaryConditions = ["t.kind = 'ordinary'", ...headerConditions, ...lineConditions];
 	const summaryParams = [...headerParams, ...lineParams];
 	const matchingOrdinaryLines = db
@@ -707,7 +820,7 @@ export function listTransactions(
 	const summary: ActivitySummary = summarize(matchingOrdinaryLines);
 
 	void isOrdinary;
-	return { transactions, summary };
+	return { transactions, summary, totalCount, nextCursor, hasMore };
 }
 
 export function getTagDetail(

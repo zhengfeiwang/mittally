@@ -1,13 +1,22 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import { ApiClientError, apiRequest } from '$lib/api';
-	import { fenToDecimalString, formatAccountBalance, formatCny } from '$lib/format';
+	import {
+		fenToDecimalString,
+		formatAccountBalance,
+		formatCny,
+		formatSignedCny,
+		parseFenInput
+	} from '$lib/format';
 	import { en } from '$lib/strings/en';
 	import {
 		ACCOUNT_TYPES_BY_CLASS,
 		type AccountClass,
 		type AccountSummary,
-		type AccountType
+		type AccountType,
+		type ReconcilePreview,
+		type ReconcileResult,
+		type ReconciliationRecord
 	} from '$lib/types';
 	import type { PageData } from './$types';
 
@@ -33,6 +42,19 @@
 	let editingOpeningId = $state<string | null>(null);
 	let editOpeningDate = $state('');
 	let editOpeningBalance = $state('0.00');
+
+	// Reconcile flow state (REC-01..07)
+	let reconcilePreview = $state<ReconcilePreview | null>(null);
+	let reconcileHistory = $state<ReconciliationRecord[]>([]);
+	let reconcileEnteringActual = $state(false);
+	let reconcileActualInput = $state('');
+
+	let reconcileDiffFen = $derived.by(() => {
+		if (!reconcilePreview) return null;
+		const parsed = parseFenInput(reconcileActualInput);
+		if (parsed === null) return null;
+		return parsed - reconcilePreview.clearedBalance;
+	});
 
 	let validTypes = $derived(ACCOUNT_TYPES_BY_CLASS[accountClass]);
 
@@ -169,6 +191,77 @@
 			saving = false;
 		}
 	}
+
+	async function openReconcile(acc: AccountSummary): Promise<void> {
+		saving = true;
+		formError = null;
+		notice = null;
+		reconcileEnteringActual = false;
+		try {
+			const [preview, hist] = await Promise.all([
+				apiRequest<ReconcilePreview>(`/api/accounts/${acc.id}/reconcile/preview`),
+				apiRequest<{ reconciliations: ReconciliationRecord[] }>(
+					`/api/accounts/${acc.id}/reconciliations`
+				)
+			]);
+			reconcilePreview = preview;
+			reconcileHistory = hist.reconciliations;
+			reconcileActualInput = fenToDecimalString(preview.clearedBalance);
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function handleClearThroughToday(): Promise<void> {
+		if (!reconcilePreview || saving) return;
+		saving = true;
+		formError = null;
+		try {
+			const res = await apiRequest<{ clearedCount: number; preview: ReconcilePreview }>(
+				`/api/accounts/${reconcilePreview.account.id}/clear-through-today`,
+				{ method: 'POST' }
+			);
+			reconcilePreview = res.preview;
+			reconcileActualInput = fenToDecimalString(res.preview.clearedBalance);
+			notice = `Marked ${res.clearedCount} entries through today as cleared.`;
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function submitReconcile(createAdjustment: boolean): Promise<void> {
+		if (!reconcilePreview || saving) return;
+		saving = true;
+		formError = null;
+		notice = null;
+		try {
+			const actualBalance = createAdjustment
+				? reconcileActualInput
+				: fenToDecimalString(reconcilePreview.clearedBalance);
+			const res = await apiRequest<ReconcileResult>(
+				`/api/accounts/${reconcilePreview.account.id}/reconcile`,
+				{
+					method: 'POST',
+					body: { actualBalance, createAdjustment }
+				}
+			);
+			notice = res.adjustment
+				? `${en.reconcile.doneNotice} Posted adjustment of ${formatSignedCny(res.adjustment.amount)}.`
+				: `${en.reconcile.doneNotice} Marked ${res.reconciledCount} cleared entries as reconciled.`;
+			reconcilePreview = null;
+			reconcileEnteringActual = false;
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+		} finally {
+			saving = false;
+		}
+	}
 </script>
 
 <div class="page-header">
@@ -287,6 +380,118 @@
 	</form>
 </section>
 
+{#if reconcilePreview}
+	<section class="card" aria-labelledby="reconcile-heading" style="border-color: var(--accent);">
+		<h2 id="reconcile-heading">
+			{en.reconcile.button}: {reconcilePreview.account.name}
+		</h2>
+		<p style="font-size: 1.05rem; font-weight: 600; margin: 0 0 0.5rem;">
+			{en.reconcile.question(
+				formatAccountBalance(reconcilePreview.clearedBalance, reconcilePreview.account.class)
+			)}
+		</p>
+		<p class="muted" style="margin: 0 0 0.75rem;">
+			{reconcilePreview.clearedCount} cleared · {reconcilePreview.unclearedCount} uncleared
+		</p>
+
+		{#if reconcilePreview.unclearedCount > 0}
+			<div style="margin-bottom: 0.75rem;">
+				<button
+					type="button"
+					class="btn btn-sm"
+					disabled={saving}
+					onclick={handleClearThroughToday}
+				>
+					{en.reconcile.clearThroughToday}
+				</button>
+			</div>
+		{/if}
+
+		{#if !reconcileEnteringActual}
+			<div class="actions" style="margin-top: 0;">
+				<button
+					type="button"
+					class="btn btn-primary"
+					disabled={saving}
+					onclick={() => submitReconcile(false)}
+				>
+					{en.reconcile.yesButton}
+				</button>
+				<button
+					type="button"
+					class="btn"
+					disabled={saving}
+					onclick={() => (reconcileEnteringActual = true)}
+				>
+					{en.reconcile.noButton}
+				</button>
+				<button type="button" class="btn" onclick={() => (reconcilePreview = null)}>
+					{en.common.cancel}
+				</button>
+			</div>
+		{:else}
+			<div class="form-grid">
+				<div class="field">
+					<label for="rec-actual">{en.reconcile.actualBalanceLabel}</label>
+					<input
+						id="rec-actual"
+						type="text"
+						inputmode="decimal"
+						bind:value={reconcileActualInput}
+					/>
+				</div>
+				<div class="field">
+					<span class="field-label">{en.reconcile.differenceLabel}</span>
+					<div class="stat-value num">
+						{reconcileDiffFen === null ? en.common.none : formatSignedCny(reconcileDiffFen)}
+					</div>
+				</div>
+			</div>
+			<div class="actions">
+				<button
+					type="button"
+					class="btn btn-primary"
+					disabled={saving || reconcileDiffFen === null}
+					onclick={() => submitReconcile(reconcileDiffFen !== 0)}
+				>
+					{reconcileDiffFen === 0 ? en.reconcile.yesButton : en.reconcile.createAdjustmentButton}
+				</button>
+				<button type="button" class="btn" onclick={() => (reconcileEnteringActual = false)}>
+					{en.common.cancel}
+				</button>
+			</div>
+		{/if}
+
+		{#if reconcileHistory.length > 0}
+			<div style="margin-top: 1rem;">
+				<h3 style="margin: 0 0 0.4rem; font-size: 0.95rem;">{en.reconcile.historyTitle}</h3>
+				<table>
+					<thead>
+						<tr>
+							<th>{en.common.date}</th>
+							<th class="num">Confirmed balance</th>
+							<th class="num">Adjustment</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each reconcileHistory.slice(0, 5) as rec (rec.id)}
+							<tr>
+								<td class="num">{rec.date}</td>
+								<td class="num">{formatCny(rec.confirmedBalance)}</td>
+								<td class="num">
+									{rec.adjustmentAmount !== null
+										? formatSignedCny(rec.adjustmentAmount)
+										: en.common.none}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
+{/if}
+
 {#if data.accounts.length === 0}
 	<section class="card">
 		<p class="muted">{en.accounts.empty}</p>
@@ -308,6 +513,7 @@
 								<th>{en.accounts.nameLabel}</th>
 								<th>{en.accounts.typeLabel}</th>
 								<th>{en.accounts.openingDateLabel}</th>
+								<th class="num">{en.reconcile.clearedBalance}</th>
 								<th class="num">Balance</th>
 								<th>{en.common.actions}</th>
 							</tr>
@@ -373,11 +579,24 @@
 									</td>
 									<td>{en.accountTypes[acc.type]}</td>
 									<td class="num">{acc.openingDate ?? en.common.none}</td>
+									<td class="num">
+										{formatAccountBalance(acc.clearedBalance, acc.class)}
+									</td>
 									<td class={`num ${acc.balance < 0 ? 'negative' : ''}`}>
 										{formatAccountBalance(acc.balance, acc.class)}
 									</td>
 									<td>
 										<div class="tag-row">
+											{#if !acc.archived}
+												<button
+													type="button"
+													class="btn btn-primary btn-sm"
+													disabled={saving}
+													onclick={() => openReconcile(acc)}
+												>
+													{en.reconcile.button}
+												</button>
+											{/if}
 											<button
 												type="button"
 												class="btn btn-sm"

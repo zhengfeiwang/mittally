@@ -16,7 +16,7 @@ test('M1 end-to-end: create account, record purchase & refund with inline tag, v
 	await page.getByRole('button', { name: 'Create account' }).click();
 
 	await expect(page.getByRole('cell', { name: 'Main Debit' })).toBeVisible();
-	await expect(page.getByRole('cell', { name: '¥500.00' })).toBeVisible();
+	await expect(page.getByRole('cell', { name: '¥500.00' }).first()).toBeVisible();
 
 	// 3. Go to Register and record a purchase of 100.00 with an inline tag "Trip2026"
 	await page.getByRole('link', { name: 'Register' }).click();

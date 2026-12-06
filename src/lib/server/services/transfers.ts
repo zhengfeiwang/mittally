@@ -14,6 +14,7 @@ export interface TransferInput {
 	notes?: string;
 	tagIds?: string[];
 	newTagNames?: string[];
+	confirmReconciled?: boolean;
 }
 
 export interface TransferWriteHooks {
@@ -29,6 +30,7 @@ interface TransferSideRow {
 	date: string;
 	amount: number;
 	notes: string | null;
+	cleared: string;
 	version: number;
 	line_id: string;
 }
@@ -44,6 +46,7 @@ function loadTransferSides(db: Database.Database, transferId: string): TransferS
 				t.date,
 				t.amount,
 				t.notes,
+				t.cleared,
 				t.version,
 				l.id AS line_id
 			 FROM transactions t
@@ -242,6 +245,20 @@ export function updateTransfer(
 	}
 
 	const { fen, date, notes } = validateTransferInput(db, input, now);
+	const hasReconciledSide = fromSide.cleared === 'reconciled' || toSide.cleared === 'reconciled';
+	if (
+		hasReconciledSide &&
+		!input.confirmReconciled &&
+		(fen !== toSide.amount ||
+			date !== fromSide.date ||
+			input.fromAccountId !== fromSide.account_id ||
+			input.toAccountId !== toSide.account_id)
+	) {
+		throw new AppError(
+			'RECONCILED_CONFIRMATION_REQUIRED',
+			'One or both sides of this transfer are reconciled. Confirm to alter a reconciled balance.'
+		);
+	}
 	const existingTags = new Set(loadLineTags(db, fromSide.line_id).map((t) => t.id));
 	const ts = now.toISOString();
 
@@ -273,13 +290,23 @@ export function updateTransfer(
 	return getTransfer(db, transferId)!;
 }
 
-export function deleteTransfer(db: Database.Database, transferId: string): void {
+export function deleteTransfer(
+	db: Database.Database,
+	transferId: string,
+	options?: { confirmReconciled?: boolean }
+): void {
 	const sides = loadTransferSides(db, transferId);
 	if (sides.length === 0) {
 		throw new AppError('NOT_FOUND', 'Transfer not found');
 	}
 	if (sides.some((s) => s.account_archived === 1)) {
 		throw new AppError('VALIDATION', 'Reopen archived accounts before deleting a transfer');
+	}
+	if (sides.some((s) => s.cleared === 'reconciled') && !options?.confirmReconciled) {
+		throw new AppError(
+			'RECONCILED_CONFIRMATION_REQUIRED',
+			'One or both sides of this transfer are reconciled. Confirm to delete.'
+		);
 	}
 	db.transaction(() => {
 		db.prepare("DELETE FROM transactions WHERE transfer_id = ? AND kind = 'transfer'").run(

@@ -114,12 +114,87 @@ export interface TransferView {
 export interface TransactionsResponse {
 	transactions: TransactionView[];
 	summary: ActivitySummary;
+	totalCount: number;
+	nextCursor: string | null;
+	hasMore: boolean;
 }
 
 export interface TagDetailResponse {
 	tag: TagRef;
 	summary: ActivitySummary;
 	transactions: TransactionView[];
+}
+
+export interface ReconciliationRecord {
+	id: string;
+	accountId: string;
+	date: string;
+	confirmedBalance: number;
+	adjustmentTransactionId: string | null;
+	adjustmentAmount: number | null;
+	createdAt: string;
+}
+
+export interface ReconcilePreview {
+	account: AccountSummary;
+	clearedBalance: number;
+	unclearedCount: number;
+	clearedCount: number;
+	lastReconciliation: ReconciliationRecord | null;
+}
+
+export interface ReconcileResult {
+	reconciliation: ReconciliationRecord;
+	reconciledCount: number;
+	adjustment: TransactionView | null;
+	account: AccountSummary;
+}
+
+export interface OverviewReport {
+	accounts: AccountSummary[];
+	combinedBalance: number;
+	includesArchived: boolean;
+	activity: ActivitySummary;
+	adjustmentsTotal: number;
+	adjustmentsCount: number;
+	dateFrom: string | null;
+	dateTo: string | null;
+}
+
+export interface MonthlyReportRow {
+	month: string;
+	summary: ActivitySummary;
+}
+
+export interface MonthlyReport {
+	rows: MonthlyReportRow[];
+	total: ActivitySummary;
+}
+
+export interface CategoryReportRow {
+	categoryId: string | null;
+	categoryName: string;
+	archived: boolean;
+	summary: ActivitySummary;
+}
+
+export interface CategoryReport {
+	rows: CategoryReportRow[];
+	total: ActivitySummary;
+}
+
+export interface TagReportRow {
+	tagId: string;
+	tagName: string;
+	archived: boolean;
+	summary: ActivitySummary;
+}
+
+export interface TagReport {
+	rows: TagReportRow[];
+	combinedSummary: ActivitySummary;
+	selectedTagIds: string[];
+	tagMode: 'any' | 'all';
 }
 
 export interface ApiErrorBody {

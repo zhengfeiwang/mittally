@@ -12,7 +12,8 @@
 		{ href: '/accounts' as const, label: en.nav.accounts },
 		{ href: '/tags' as const, label: en.nav.tags },
 		{ href: '/payees' as const, label: en.nav.payees },
-		{ href: '/categories' as const, label: en.nav.categories }
+		{ href: '/categories' as const, label: en.nav.categories },
+		{ href: '/reports' as const, label: en.nav.reports }
 	];
 
 	function isCurrent(href: string): boolean {
