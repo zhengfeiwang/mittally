@@ -5,6 +5,14 @@ import { applyMigrations } from './migrate.ts';
 
 const DEFAULT_DB_PATH = 'data/dev.sqlite';
 
+export function getDbPath(): string {
+	return process.env.DATABASE_PATH ?? DEFAULT_DB_PATH;
+}
+
+export function isDemoDatabase(): boolean {
+	return getDbPath() === DEFAULT_DB_PATH;
+}
+
 export function openDatabase(dbPath: string): Database.Database {
 	if (dbPath !== ':memory:') {
 		mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -19,6 +27,6 @@ export function openDatabase(dbPath: string): Database.Database {
 let instance: Database.Database | undefined;
 
 export function getDb(): Database.Database {
-	instance ??= openDatabase(process.env.DATABASE_PATH ?? DEFAULT_DB_PATH);
+	instance ??= openDatabase(getDbPath());
 	return instance;
 }

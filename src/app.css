@@ -93,6 +93,17 @@ a:hover {
 	border-radius: 4px;
 }
 
+.brand-demo {
+	font-size: 0.7rem;
+	font-weight: 700;
+	letter-spacing: 0.03em;
+	color: #92400e;
+	background: #fef3c7;
+	border: 1px solid #fcd34d;
+	padding: 0.1rem 0.45rem;
+	border-radius: 4px;
+}
+
 .nav-links {
 	display: flex;
 	gap: 0.25rem;

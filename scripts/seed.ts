@@ -15,6 +15,13 @@ import {
 
 const dbPath = process.env.DATABASE_PATH ?? 'data/dev.sqlite';
 
+if (/(personal|prod)/i.test(dbPath) && !process.argv.includes('--force')) {
+	console.error(
+		`Refusing to seed "${dbPath}" (looks like a personal/production database). Pass --force to override.`
+	);
+	process.exit(1);
+}
+
 if (process.argv.includes('--reset')) {
 	for (const suffix of ['', '-wal', '-shm']) {
 		rmSync(dbPath + suffix, { force: true });

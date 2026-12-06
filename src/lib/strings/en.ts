@@ -4,7 +4,9 @@ export const en = {
 	app: {
 		name: 'Mittally',
 		currency: 'CNY',
-		tagline: 'Personal transaction & tag tracker'
+		tagline: 'Personal transaction & tag tracker',
+		demoBadge: 'DEMO DATA',
+		demoTitle: 'Using local demo database (data/dev.sqlite)'
 	},
 	nav: {
 		register: 'Register',

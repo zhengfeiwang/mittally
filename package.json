@@ -6,6 +6,7 @@
 	"packageManager": "pnpm@12.5.1",
 	"scripts": {
 		"dev": "vite dev",
+		"dev:personal": "DATABASE_PATH=data/personal.sqlite vite dev",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",

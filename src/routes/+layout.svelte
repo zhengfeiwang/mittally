@@ -4,8 +4,9 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import { en } from '$lib/strings/en';
 	import '../app.css';
+	import type { LayoutData } from './$types';
 
-	let { children } = $props();
+	let { children, data }: { children: import('svelte').Snippet; data: LayoutData } = $props();
 
 	const navItems = [
 		{ href: '/' as const, label: en.nav.register },
@@ -33,6 +34,9 @@
 		<a class="brand" href={resolve('/')}>
 			<span>{en.app.name}</span>
 			<span class="brand-currency">{en.app.currency}</span>
+			{#if data.isDemo}
+				<span class="brand-demo" title={en.app.demoTitle}>{en.app.demoBadge}</span>
+			{/if}
 		</a>
 		<nav class="nav-links" aria-label="Main navigation">
 			{#each navItems as item (item.href)}
