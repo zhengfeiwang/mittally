@@ -2,10 +2,12 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { formatCny, formatSignedCny } from '$lib/format';
-	import { en } from '$lib/strings/en';
+	import { getStrings } from '$lib/strings';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+
+	let s = $derived(getStrings(data.locale));
 
 	let fAccountId = $state('');
 	let fDateFrom = $state('');
@@ -135,51 +137,51 @@
 </script>
 
 <div class="page-header">
-	<h1>{en.reports.title}</h1>
+	<h1>{s.reports.title}</h1>
 	<div class="scope-bar">
 		<span class="badge">
 			{data.filters.dateFrom || data.filters.dateTo
 				? `${data.filters.dateFrom || '…'} – ${data.filters.dateTo || '…'}`
-				: en.common.allDates}
+				: s.common.allDates}
 		</span>
 	</div>
 </div>
 
 <!-- Filter & Date Presets -->
 <section class="card" aria-labelledby="report-filters-heading">
-	<h2 id="report-filters-heading">{en.register.filtersHeading}</h2>
+	<h2 id="report-filters-heading">{s.register.filtersHeading}</h2>
 	<div class="tag-row" style="margin-bottom: 0.75rem;">
 		<button type="button" class="btn btn-sm" onclick={presetThisMonth}>
-			{en.reports.presets.thisMonth}
+			{s.reports.presets.thisMonth}
 		</button>
 		<button type="button" class="btn btn-sm" onclick={presetLastMonth}>
-			{en.reports.presets.lastMonth}
+			{s.reports.presets.lastMonth}
 		</button>
 		<button type="button" class="btn btn-sm" onclick={presetThisYear}>
-			{en.reports.presets.thisYear}
+			{s.reports.presets.thisYear}
 		</button>
 		<button type="button" class="btn btn-sm" onclick={presetLast30Days}>
-			{en.reports.presets.last30Days}
+			{s.reports.presets.last30Days}
 		</button>
 		<button type="button" class="btn btn-sm" onclick={() => navigateWith({ allDates: true })}>
-			{en.reports.presets.allDates}
+			{s.reports.presets.allDates}
 		</button>
 	</div>
 
 	<form onsubmit={applySubmit}>
 		<div class="form-grid">
 			<div class="field">
-				<label for="r-from">{en.common.fromDate}</label>
+				<label for="r-from">{s.common.fromDate}</label>
 				<input id="r-from" type="date" bind:value={fDateFrom} />
 			</div>
 			<div class="field">
-				<label for="r-to">{en.common.toDate}</label>
+				<label for="r-to">{s.common.toDate}</label>
 				<input id="r-to" type="date" bind:value={fDateTo} />
 			</div>
 			<div class="field">
-				<label for="r-account">{en.common.account}</label>
+				<label for="r-account">{s.common.account}</label>
 				<select id="r-account" bind:value={fAccountId}>
-					<option value="">{en.common.allAccounts}</option>
+					<option value="">{s.common.allAccounts}</option>
 					{#each data.accounts as acc (acc.id)}
 						<option value={acc.id}>{acc.name}</option>
 					{/each}
@@ -189,7 +191,7 @@
 
 		{#if data.allTags.length > 0}
 			<div class="field" style="margin-top: 0.75rem;">
-				<span class="field-label">{en.common.tags}</span>
+				<span class="field-label">{s.common.tags}</span>
 				<div class="tag-row">
 					{#each data.allTags as tag (tag.id)}
 						{@const on = !fUntagged && fTagIds.includes(tag.id)}
@@ -211,7 +213,7 @@
 							disabled={fUntagged}
 							bind:group={fTagMode}
 						/>
-						<span>{en.register.tagModeAny}</span>
+						<span>{s.register.tagModeAny}</span>
 					</label>
 					<label style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;">
 						<input
@@ -221,7 +223,7 @@
 							disabled={fUntagged}
 							bind:group={fTagMode}
 						/>
-						<span>{en.register.tagModeAll}</span>
+						<span>{s.register.tagModeAll}</span>
 					</label>
 					<label style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;">
 						<input
@@ -232,43 +234,43 @@
 								if (fUntagged) fTagIds = [];
 							}}
 						/>
-						<span>{en.register.untaggedOnly}</span>
+						<span>{s.register.untaggedOnly}</span>
 					</label>
 				</div>
 			</div>
 		{/if}
 
 		<div class="actions">
-			<button type="submit" class="btn btn-primary btn-sm">{en.common.apply}</button>
-			<a class="btn btn-sm" href={resolve('/reports')}>{en.common.reset}</a>
+			<button type="submit" class="btn btn-primary btn-sm">{s.common.apply}</button>
+			<a class="btn btn-sm" href={resolve('/reports')}>{s.common.reset}</a>
 		</div>
 	</form>
 </section>
 
 <!-- Overview -->
 <section class="card" aria-labelledby="overview-heading">
-	<h2 id="overview-heading">{en.reports.overviewHeading}</h2>
+	<h2 id="overview-heading">{s.reports.overviewHeading}</h2>
 	<div class="summary-grid">
 		<div class="stat">
-			<div class="stat-label">{en.accounts.combinedBalance}</div>
+			<div class="stat-label">{s.accounts.combinedBalance}</div>
 			<div class="stat-value num" data-testid="report-combined-balance">
 				{formatCny(data.overview.combinedBalance)}
 			</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.moneyOut}</div>
+			<div class="stat-label">{s.common.moneyOut}</div>
 			<div class="stat-value num" data-testid="report-money-out">
 				{formatCny(data.overview.activity.moneyOut)}
 			</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.moneyIn}</div>
+			<div class="stat-label">{s.common.moneyIn}</div>
 			<div class="stat-value num" data-testid="report-money-in">
 				{formatCny(data.overview.activity.moneyIn)}
 			</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.signedNet}</div>
+			<div class="stat-label">{s.common.signedNet}</div>
 			<div
 				class={`stat-value num ${data.overview.activity.net > 0 ? 'positive' : data.overview.activity.net < 0 ? 'negative' : ''}`}
 				data-testid="report-net"
@@ -277,31 +279,31 @@
 			</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.reports.adjustmentsLabel}</div>
+			<div class="stat-label">{s.reports.adjustmentsLabel}</div>
 			<div class="stat-value num" data-testid="report-adjustments">
 				{formatSignedCny(data.overview.adjustmentsTotal)}
 			</div>
-			<div class="muted">{data.overview.adjustmentsCount} entries</div>
+			<div class="muted">{s.common.entriesCount(data.overview.adjustmentsCount)}</div>
 		</div>
 	</div>
-	<p class="muted" style="margin: 0.65rem 0 0;">{en.reports.exclusionNote}</p>
+	<p class="muted" style="margin: 0.65rem 0 0;">{s.reports.exclusionNote}</p>
 </section>
 
 <!-- Monthly Activity -->
 <section class="card" aria-labelledby="monthly-heading">
-	<h2 id="monthly-heading">{en.reports.monthlyHeading}</h2>
+	<h2 id="monthly-heading">{s.reports.monthlyHeading}</h2>
 	{#if data.monthly.rows.length === 0}
-		<p class="muted">{en.reports.empty}</p>
+		<p class="muted">{s.reports.empty}</p>
 	{:else}
 		<div class="table-wrap">
 			<table>
 				<thead>
 					<tr>
-						<th>Month</th>
-						<th class="num">{en.common.lines} / {en.common.transactions}</th>
-						<th class="num">{en.common.moneyOut}</th>
-						<th class="num">{en.common.moneyIn}</th>
-						<th class="num">{en.common.signedNet}</th>
+						<th>{s.common.month}</th>
+						<th class="num">{s.common.lines} / {s.common.transactions}</th>
+						<th class="num">{s.common.moneyOut}</th>
+						<th class="num">{s.common.moneyIn}</th>
+						<th class="num">{s.common.signedNet}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -330,19 +332,19 @@
 
 <!-- Category Summary -->
 <section class="card" aria-labelledby="category-report-heading">
-	<h2 id="category-report-heading">{en.reports.categoryHeading}</h2>
+	<h2 id="category-report-heading">{s.reports.categoryHeading}</h2>
 	{#if data.categories.rows.length === 0}
-		<p class="muted">{en.reports.empty}</p>
+		<p class="muted">{s.reports.empty}</p>
 	{:else}
 		<div class="table-wrap">
 			<table>
 				<thead>
 					<tr>
-						<th>{en.common.category}</th>
-						<th class="num">{en.common.lines} / {en.common.transactions}</th>
-						<th class="num">{en.common.moneyOut}</th>
-						<th class="num">{en.common.moneyIn}</th>
-						<th class="num">{en.common.signedNet}</th>
+						<th>{s.common.category}</th>
+						<th class="num">{s.common.lines} / {s.common.transactions}</th>
+						<th class="num">{s.common.moneyOut}</th>
+						<th class="num">{s.common.moneyIn}</th>
+						<th class="num">{s.common.signedNet}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -354,7 +356,7 @@
 									{row.categoryName}
 								</a>
 								{#if row.archived}
-									<span class="badge">{en.common.archived}</span>
+									<span class="badge">{s.common.archived}</span>
 								{/if}
 							</td>
 							<td class="num">{row.summary.count} / {row.summary.transactionCount}</td>
@@ -375,20 +377,20 @@
 
 <!-- Tag Summary -->
 <section class="card" aria-labelledby="tag-report-heading">
-	<h2 id="tag-report-heading">{en.reports.tagHeading}</h2>
-	<p class="muted" style="margin: -0.35rem 0 0.75rem;">{en.reports.tagOverlapNote}</p>
+	<h2 id="tag-report-heading">{s.reports.tagHeading}</h2>
+	<p class="muted" style="margin: -0.35rem 0 0.75rem;">{s.reports.tagOverlapNote}</p>
 	{#if data.tags.rows.length === 0}
-		<p class="muted">{en.reports.empty}</p>
+		<p class="muted">{s.reports.empty}</p>
 	{:else}
 		<div class="table-wrap">
 			<table>
 				<thead>
 					<tr>
-						<th>{en.tags.nameLabel}</th>
-						<th class="num">{en.common.lines} / {en.common.transactions}</th>
-						<th class="num">{en.common.moneyOut}</th>
-						<th class="num">{en.common.moneyIn}</th>
-						<th class="num">{en.common.signedNet}</th>
+						<th>{s.tags.nameLabel}</th>
+						<th class="num">{s.common.lines} / {s.common.transactions}</th>
+						<th class="num">{s.common.moneyOut}</th>
+						<th class="num">{s.common.moneyIn}</th>
+						<th class="num">{s.common.signedNet}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -398,7 +400,7 @@
 								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 								<a href={drilldownHref({ tagId: row.tagId })}>{row.tagName}</a>
 								{#if row.archived}
-									<span class="badge">{en.common.archived}</span>
+									<span class="badge">{s.common.archived}</span>
 								{/if}
 							</td>
 							<td class="num">{row.summary.count} / {row.summary.transactionCount}</td>
@@ -412,7 +414,7 @@
 						</tr>
 					{/each}
 					<tr style="font-weight: 700; background: var(--surface-muted);">
-						<td>{en.reports.combinedTagTotal}</td>
+						<td>{s.reports.combinedTagTotal}</td>
 						<td class="num">
 							{data.tags.combinedSummary.count} / {data.tags.combinedSummary.transactionCount}
 						</td>

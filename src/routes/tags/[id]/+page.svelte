@@ -1,15 +1,17 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { formatCny, formatSignedCny } from '$lib/format';
-	import { en } from '$lib/strings/en';
+	import { getStrings } from '$lib/strings';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
+	let s = $derived(getStrings(data.locale));
+
 	let selectedAccountName = $derived(
 		data.filters.accountId
-			? (data.accounts.find((a) => a.id === data.filters.accountId)?.name ?? en.common.allAccounts)
-			: en.common.allAccounts
+			? (data.accounts.find((a) => a.id === data.filters.accountId)?.name ?? s.common.allAccounts)
+			: s.common.allAccounts
 	);
 
 	let dateScopeLabel = $derived.by(() => {
@@ -18,7 +20,7 @@
 		}
 		if (data.filters.dateFrom) return `From ${data.filters.dateFrom}`;
 		if (data.filters.dateTo) return `Through ${data.filters.dateTo}`;
-		return en.common.allDates;
+		return s.common.allDates;
 	});
 
 	let hasFilters = $derived(
@@ -28,11 +30,11 @@
 
 <div class="page-header">
 	<div>
-		<a class="muted" href={resolve('/tags')}>← {en.tags.backToTags}</a>
+		<a class="muted" href={resolve('/tags')}>← {s.tags.backToTags}</a>
 		<h1 style="margin-top: 0.25rem;">{data.tag.name}</h1>
 	</div>
 	<div class="scope-bar" data-testid="tag-scope">
-		<span>{en.tags.detailScopePrefix}</span>
+		<span>{s.tags.detailScopePrefix}</span>
 		<span class="badge">{selectedAccountName}</span>
 		<span class="badge">{dateScopeLabel}</span>
 	</div>
@@ -42,28 +44,28 @@
 	<form method="GET" action={`/tags/${data.tag.id}`}>
 		<div class="form-grid">
 			<div class="field">
-				<label for="filter-account">{en.common.account}</label>
+				<label for="filter-account">{s.common.account}</label>
 				<select id="filter-account" name="accountId" value={data.filters.accountId}>
-					<option value="">{en.common.allAccounts}</option>
+					<option value="">{s.common.allAccounts}</option>
 					{#each data.accounts as acc (acc.id)}
 						<option value={acc.id}>{acc.name}</option>
 					{/each}
 				</select>
 			</div>
 			<div class="field">
-				<label for="filter-from">{en.common.fromDate}</label>
+				<label for="filter-from">{s.common.fromDate}</label>
 				<input id="filter-from" type="date" name="dateFrom" value={data.filters.dateFrom} />
 			</div>
 			<div class="field">
-				<label for="filter-to">{en.common.toDate}</label>
+				<label for="filter-to">{s.common.toDate}</label>
 				<input id="filter-to" type="date" name="dateTo" value={data.filters.dateTo} />
 			</div>
 		</div>
 		<div class="actions">
-			<button type="submit" class="btn btn-primary btn-sm">{en.common.apply}</button>
+			<button type="submit" class="btn btn-primary btn-sm">{s.common.apply}</button>
 			{#if hasFilters}
 				<a class="btn btn-sm" href={resolve('/tags/[id]', { id: data.tag.id })}>
-					{en.common.reset}
+					{s.common.reset}
 				</a>
 			{/if}
 		</div>
@@ -71,22 +73,22 @@
 </section>
 
 <section class="card" aria-labelledby="tag-totals-heading">
-	<h2 id="tag-totals-heading">{en.register.activityHeading}</h2>
+	<h2 id="tag-totals-heading">{s.register.activityHeading}</h2>
 	<div class="summary-grid">
 		<div class="stat">
-			<div class="stat-label">{en.common.moneyOut}</div>
+			<div class="stat-label">{s.common.moneyOut}</div>
 			<div class="stat-value num" data-testid="tag-money-out">
 				{formatCny(data.summary.moneyOut)}
 			</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.moneyIn}</div>
+			<div class="stat-label">{s.common.moneyIn}</div>
 			<div class="stat-value num" data-testid="tag-money-in">
 				{formatCny(data.summary.moneyIn)}
 			</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.signedNet}</div>
+			<div class="stat-label">{s.common.signedNet}</div>
 			<div
 				class={`stat-value num ${data.summary.net > 0 ? 'positive' : data.summary.net < 0 ? 'negative' : ''}`}
 				data-testid="tag-net"
@@ -95,28 +97,28 @@
 			</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.lines} / {en.common.transactions}</div>
+			<div class="stat-label">{s.common.lines} / {s.common.transactions}</div>
 			<div class="stat-value num" data-testid="tag-counts">
 				{data.summary.count} / {data.summary.transactionCount}
 			</div>
 		</div>
 	</div>
-	<p class="muted" style="margin: 0.65rem 0 0;">{en.tags.activityExclusionNote}</p>
+	<p class="muted" style="margin: 0.65rem 0 0;">{s.tags.activityExclusionNote}</p>
 </section>
 
 <section class="card" aria-labelledby="tag-txns-heading">
-	<h2 id="tag-txns-heading">{en.common.transactions}</h2>
+	<h2 id="tag-txns-heading">{s.common.transactions}</h2>
 	{#if data.transactions.length === 0}
-		<p class="muted">{en.tags.noMatchingTransactions}</p>
+		<p class="muted">{s.tags.noMatchingTransactions}</p>
 	{:else}
 		<div class="table-wrap">
 			<table>
 				<thead>
 					<tr>
-						<th>{en.common.date}</th>
-						<th>{en.common.account}</th>
-						<th>{en.common.payee}</th>
-						<th class="num">{en.common.amount}</th>
+						<th>{s.common.date}</th>
+						<th>{s.common.account}</th>
+						<th>{s.common.payee}</th>
+						<th class="num">{s.common.amount}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -126,9 +128,9 @@
 							<td>{txn.accountName}</td>
 							<td>
 								<div>
-									{txn.payeeName ?? en.transactionKinds[txn.kind]}
+									{txn.payeeName ?? s.transactionKinds[txn.kind]}
 									{#if txn.kind !== 'ordinary'}
-										<span class="badge">{en.transactionKinds[txn.kind]}</span>
+										<span class="badge">{s.transactionKinds[txn.kind]}</span>
 									{/if}
 								</div>
 								{#if txn.notes}

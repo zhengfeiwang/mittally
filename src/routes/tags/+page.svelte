@@ -3,11 +3,13 @@
 	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import { formatCny, formatSignedCny } from '$lib/format';
-	import { en } from '$lib/strings/en';
+	import { getStrings } from '$lib/strings';
 	import type { TagRef, TagWithSummary } from '$lib/types';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+
+	let s = $derived(getStrings(data.locale));
 
 	let name = $state('');
 	let saving = $state(false);
@@ -37,7 +39,7 @@
 				formError = err.message;
 				fieldErrors = err.fieldErrors;
 			} else {
-				formError = en.common.genericError;
+				formError = s.common.genericError;
 			}
 		} finally {
 			saving = false;
@@ -52,7 +54,7 @@
 			renamingId = null;
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -67,7 +69,7 @@
 			});
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -81,7 +83,7 @@
 			await apiRequest(`/api/tags/${tag.id}`, { method: 'DELETE' });
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -89,11 +91,11 @@
 </script>
 
 <div class="page-header">
-	<h1>{en.tags.title}</h1>
+	<h1>{s.tags.title}</h1>
 </div>
 
 <section class="card" aria-labelledby="create-tag-heading">
-	<h2 id="create-tag-heading">{en.tags.createTitle}</h2>
+	<h2 id="create-tag-heading">{s.tags.createTitle}</h2>
 
 	{#if formError}
 		<div class="alert alert-error" role="alert">{formError}</div>
@@ -102,11 +104,11 @@
 	<form onsubmit={handleSubmit} novalidate>
 		<div class="tag-input-row">
 			<div class="field" style="flex: 1;">
-				<label for="new-tag-name">{en.tags.nameLabel}</label>
+				<label for="new-tag-name">{s.tags.nameLabel}</label>
 				<input
 					id="new-tag-name"
 					type="text"
-					placeholder={en.tags.namePlaceholder}
+					placeholder={s.tags.namePlaceholder}
 					bind:value={name}
 					aria-invalid={fieldErrors.name ? 'true' : undefined}
 				/>
@@ -116,7 +118,7 @@
 			</div>
 			<div style="align-self: flex-end;">
 				<button type="submit" class="btn btn-primary" disabled={saving}>
-					{saving ? en.common.saving : en.tags.createButton}
+					{saving ? s.common.saving : s.tags.createButton}
 				</button>
 			</div>
 		</div>
@@ -124,22 +126,22 @@
 </section>
 
 <section class="card" aria-labelledby="tag-list-heading">
-	<h2 id="tag-list-heading">{en.tags.title}</h2>
-	<p class="muted" style="margin: -0.35rem 0 0.75rem;">{en.tags.activityExclusionNote}</p>
+	<h2 id="tag-list-heading">{s.tags.title}</h2>
+	<p class="muted" style="margin: -0.35rem 0 0.75rem;">{s.tags.activityExclusionNote}</p>
 
 	{#if data.tags.length === 0}
-		<p class="muted">{en.tags.empty}</p>
+		<p class="muted">{s.tags.empty}</p>
 	{:else}
 		<div class="table-wrap">
 			<table>
 				<thead>
 					<tr>
-						<th>{en.tags.nameLabel}</th>
-						<th class="num">{en.common.lines} / {en.common.transactions}</th>
-						<th class="num">{en.common.moneyOut}</th>
-						<th class="num">{en.common.moneyIn}</th>
-						<th class="num">{en.common.signedNet}</th>
-						<th>{en.common.actions}</th>
+						<th>{s.tags.nameLabel}</th>
+						<th class="num">{s.common.lines} / {s.common.transactions}</th>
+						<th class="num">{s.common.moneyOut}</th>
+						<th class="num">{s.common.moneyIn}</th>
+						<th class="num">{s.common.signedNet}</th>
+						<th>{s.common.actions}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -155,16 +157,16 @@
 											disabled={saving}
 											onclick={() => commitRename(tag.id)}
 										>
-											{en.common.save}
+											{s.common.save}
 										</button>
 										<button type="button" class="btn btn-sm" onclick={() => (renamingId = null)}>
-											{en.common.cancel}
+											{s.common.cancel}
 										</button>
 									</div>
 								{:else}
 									<a href={resolve('/tags/[id]', { id: tag.id })}>{tag.name}</a>
 									{#if tag.archived}
-										<span class="badge">{en.common.archived}</span>
+										<span class="badge">{s.common.archived}</span>
 									{/if}
 								{/if}
 							</td>
@@ -187,7 +189,7 @@
 											renameValue = tag.name;
 										}}
 									>
-										{en.common.rename}
+										{s.common.rename}
 									</button>
 									<button
 										type="button"
@@ -195,7 +197,7 @@
 										disabled={saving}
 										onclick={() => toggleArchive(tag)}
 									>
-										{tag.archived ? en.common.restore : en.common.archive}
+										{tag.archived ? s.common.restore : s.common.archive}
 									</button>
 									{#if tag.usageCount === 0}
 										<button
@@ -204,7 +206,7 @@
 											disabled={saving}
 											onclick={() => removeTag(tag)}
 										>
-											{en.common.delete}
+											{s.common.delete}
 										</button>
 									{/if}
 								</div>

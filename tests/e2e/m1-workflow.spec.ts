@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+test.use({ extraHTTPHeaders: { Cookie: 'mittally_locale=en' } });
+
 test('M1 end-to-end: create account, record purchase & refund with inline tag, view totals, reload', async ({
 	page
 }) => {

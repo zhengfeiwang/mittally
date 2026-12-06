@@ -6,19 +6,19 @@
 
 ## 1. Decisions locked by this plan
 
-| Item            | Decision                                                                                                                                                       | Source                 |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| Stack           | SvelteKit (TypeScript, Node runtime) + SQLite via `better-sqlite3`; single project                                                                             | Owner, 2026-09-21      |
-| UI language     | English for initial release; all user-facing strings routed through a typed strings module so Chinese can be added later without refactoring                   | Owner, 2026-09-21      |
-| Timezone        | "Today" and month boundaries use **Asia/Shanghai (UTC+8)**, computed server-side; transaction dates remain calendar dates and never shift with device timezone | Owner, 2026-09-21      |
-| Currency        | CNY only, integer fen storage, two decimals                                                                                                                    | PRD §6.1 (approved)    |
-| Architecture    | Server-hosted SQLite, online-only browsers, one backend instance                                                                                               | PRD §9 (approved)      |
-| Account classes | **Cash** ("direct envelope": wallet, debit card, savings, digital wallet, other) and **Credit** ("deferred payment pool": credit card, other)                  | Owner, 2026-12-03 (v2) |
-| Splits & tags   | Transactions have 1+ lines; categories and tags attach to **lines**; reports aggregate lines and show both line count and distinct transaction count           | Owner, 2026-12-03 (v2) |
-| Payees          | Managed payee list with autocomplete, last-used category prefill, rename, merge, archive                                                                       | Owner, 2026-12-03 (v2) |
-| Scheduling      | Recurring templates with a YNAB-style **Needs approval** queue; optional shift to previous/next Chinese working day (weekends, public holidays, 调休)          | Owner, 2026-12-03 (v2) |
-| Reconciliation  | Uncleared/cleared/reconciled states + "Is your current balance ¥X?" flow; mismatches post a reconciliation adjustment (excluded from activity totals)          | Owner, 2026-12-03 (v2) |
-| Budget          | None for now; model stays clean so category/month budgeting can be added later                                                                                 | Owner, 2026-12-03 (v2) |
+| Item            | Decision                                                                                                                                                                                              | Source                 |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| Stack           | SvelteKit (TypeScript, Node runtime) + SQLite via `better-sqlite3`; single project                                                                                                                    | Owner, 2026-09-21      |
+| UI language     | Simplified Chinese (`zh`) as default display language with an in-header `中文 / EN` switcher (`mittally_locale` cookie); all user-facing strings routed through typed dictionaries (`zh.ts`, `en.ts`) | Owner, 2026-12-06      |
+| Timezone        | "Today" and month boundaries use **Asia/Shanghai (UTC+8)**, computed server-side; transaction dates remain calendar dates and never shift with device timezone                                        | Owner, 2026-09-21      |
+| Currency        | CNY only, integer fen storage, two decimals                                                                                                                                                           | PRD §6.1 (approved)    |
+| Architecture    | Server-hosted SQLite, online-only browsers, one backend instance                                                                                                                                      | PRD §9 (approved)      |
+| Account classes | **Cash** ("direct envelope": wallet, debit card, savings, digital wallet, other) and **Credit** ("deferred payment pool": credit card, other)                                                         | Owner, 2026-12-03 (v2) |
+| Splits & tags   | Transactions have 1+ lines; categories and tags attach to **lines**; reports aggregate lines and show both line count and distinct transaction count                                                  | Owner, 2026-12-03 (v2) |
+| Payees          | Managed payee list with autocomplete, last-used category prefill, rename, merge, archive                                                                                                              | Owner, 2026-12-03 (v2) |
+| Scheduling      | Recurring templates with a YNAB-style **Needs approval** queue; optional shift to previous/next Chinese working day (weekends, public holidays, 调休)                                                 | Owner, 2026-12-03 (v2) |
+| Reconciliation  | Uncleared/cleared/reconciled states + "Is your current balance ¥X?" flow; mismatches post a reconciliation adjustment (excluded from activity totals)                                                 | Owner, 2026-12-03 (v2) |
+| Budget          | None for now; model stays clean so category/month budgeting can be added later                                                                                                                        | Owner, 2026-12-03 (v2) |
 
 ### Recommended policies being resolved here (flag if any concern)
 

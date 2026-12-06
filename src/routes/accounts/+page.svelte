@@ -8,7 +8,7 @@
 		formatSignedCny,
 		parseFenInput
 	} from '$lib/format';
-	import { en } from '$lib/strings/en';
+	import { getStrings } from '$lib/strings';
 	import {
 		ACCOUNT_TYPES_BY_CLASS,
 		type AccountClass,
@@ -21,6 +21,8 @@
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+
+	let s = $derived(getStrings(data.locale));
 
 	let cashAccounts = $derived(data.accounts.filter((a) => a.class === 'cash'));
 	let creditAccounts = $derived(data.accounts.filter((a) => a.class === 'credit'));
@@ -94,14 +96,14 @@
 
 			name = '';
 			openingBalance = '0.00';
-			notice = en.accounts.createdNotice;
+			notice = s.accounts.createdNotice;
 			await invalidateAll();
 		} catch (err) {
 			if (err instanceof ApiClientError) {
 				formError = err.message;
 				fieldErrors = err.fieldErrors;
 			} else {
-				formError = en.common.genericError;
+				formError = s.common.genericError;
 			}
 		} finally {
 			saving = false;
@@ -117,7 +119,7 @@
 			renamingId = null;
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -144,7 +146,7 @@
 			notice = 'Opening balance updated.';
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -171,7 +173,7 @@
 			notice = res.warning ?? (acc.archived ? 'Account restored.' : 'Account archived.');
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -186,7 +188,7 @@
 			await apiRequest(`/api/accounts/${acc.id}`, { method: 'DELETE' });
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -208,7 +210,7 @@
 			reconcileHistory = hist.reconciliations;
 			reconcileActualInput = fenToDecimalString(preview.clearedBalance);
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -228,7 +230,7 @@
 			notice = `Marked ${res.clearedCount} entries through today as cleared.`;
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -251,13 +253,13 @@
 				}
 			);
 			notice = res.adjustment
-				? `${en.reconcile.doneNotice} Posted adjustment of ${formatSignedCny(res.adjustment.amount)}.`
-				: `${en.reconcile.doneNotice} Marked ${res.reconciledCount} cleared entries as reconciled.`;
+				? `${s.reconcile.doneNotice} Posted adjustment of ${formatSignedCny(res.adjustment.amount)}.`
+				: `${s.reconcile.doneNotice} Marked ${res.reconciledCount} cleared entries as reconciled.`;
 			reconcilePreview = null;
 			reconcileEnteringActual = false;
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			saving = false;
 		}
@@ -265,17 +267,17 @@
 </script>
 
 <div class="page-header">
-	<h1>{en.accounts.title}</h1>
+	<h1>{s.accounts.title}</h1>
 </div>
 
 <section class="card" aria-labelledby="combined-balance-heading">
-	<h2 id="combined-balance-heading">{en.accounts.combinedBalance}</h2>
+	<h2 id="combined-balance-heading">{s.accounts.combinedBalance}</h2>
 	<div class="stat-value num" style="font-size: 1.5rem;">{formatCny(data.combinedBalance)}</div>
-	<p class="muted" style="margin: 0.35rem 0 0;">{en.accounts.combinedScopeNote}</p>
+	<p class="muted" style="margin: 0.35rem 0 0;">{s.accounts.combinedScopeNote}</p>
 </section>
 
 <section class="card" aria-labelledby="create-account-heading">
-	<h2 id="create-account-heading">{en.accounts.createTitle}</h2>
+	<h2 id="create-account-heading">{s.accounts.createTitle}</h2>
 
 	{#if formError}
 		<div class="alert alert-error" role="alert">{formError}</div>
@@ -287,11 +289,11 @@
 	<form onsubmit={handleSubmit} novalidate>
 		<div class="form-grid">
 			<div class="field">
-				<label for="acc-name">{en.accounts.nameLabel}</label>
+				<label for="acc-name">{s.accounts.nameLabel}</label>
 				<input
 					id="acc-name"
 					type="text"
-					placeholder={en.accounts.namePlaceholder}
+					placeholder={s.accounts.namePlaceholder}
 					bind:value={name}
 					aria-invalid={fieldErrors.name ? 'true' : undefined}
 				/>
@@ -301,7 +303,7 @@
 			</div>
 
 			<div class="field">
-				<span class="field-label" id="acc-class-label">{en.accounts.classLabel}</span>
+				<span class="field-label" id="acc-class-label">{s.accounts.classLabel}</span>
 				<div class="segmented" role="radiogroup" aria-labelledby="acc-class-label">
 					<label>
 						<input
@@ -311,7 +313,7 @@
 							checked={accountClass === 'cash'}
 							onchange={() => handleClassChange('cash')}
 						/>
-						<span>{en.accountClasses.cash}</span>
+						<span>{s.accountClasses.cash}</span>
 					</label>
 					<label>
 						<input
@@ -321,21 +323,21 @@
 							checked={accountClass === 'credit'}
 							onchange={() => handleClassChange('credit')}
 						/>
-						<span>{en.accountClasses.credit}</span>
+						<span>{s.accountClasses.credit}</span>
 					</label>
 				</div>
-				<p class="field-hint">{en.accountClassDescriptions[accountClass]}</p>
+				<p class="field-hint">{s.accountClassDescriptions[accountClass]}</p>
 			</div>
 
 			<div class="field">
-				<label for="acc-type">{en.accounts.typeLabel}</label>
+				<label for="acc-type">{s.accounts.typeLabel}</label>
 				<select
 					id="acc-type"
 					bind:value={accountType}
 					aria-invalid={fieldErrors.type ? 'true' : undefined}
 				>
 					{#each validTypes as typeOption (typeOption)}
-						<option value={typeOption}>{en.accountTypes[typeOption]}</option>
+						<option value={typeOption}>{s.accountTypes[typeOption]}</option>
 					{/each}
 				</select>
 				{#if fieldErrors.type}
@@ -344,7 +346,7 @@
 			</div>
 
 			<div class="field">
-				<label for="acc-opening-date">{en.accounts.openingDateLabel}</label>
+				<label for="acc-opening-date">{s.accounts.openingDateLabel}</label>
 				<input
 					id="acc-opening-date"
 					type="date"
@@ -357,7 +359,7 @@
 			</div>
 
 			<div class="field">
-				<label for="acc-opening-balance">{en.accounts.openingBalanceLabel}</label>
+				<label for="acc-opening-balance">{s.accounts.openingBalanceLabel}</label>
 				<input
 					id="acc-opening-balance"
 					type="text"
@@ -365,7 +367,7 @@
 					bind:value={openingBalance}
 					aria-invalid={fieldErrors.openingBalance ? 'true' : undefined}
 				/>
-				<p class="field-hint">{en.accounts.openingBalanceHint}</p>
+				<p class="field-hint">{s.accounts.openingBalanceHint}</p>
 				{#if fieldErrors.openingBalance}
 					<p class="field-error">{fieldErrors.openingBalance}</p>
 				{/if}
@@ -374,7 +376,7 @@
 
 		<div class="actions">
 			<button type="submit" class="btn btn-primary" disabled={saving}>
-				{saving ? en.common.saving : en.accounts.createButton}
+				{saving ? s.common.saving : s.accounts.createButton}
 			</button>
 		</div>
 	</form>
@@ -383,11 +385,15 @@
 {#if reconcilePreview}
 	<section class="card" aria-labelledby="reconcile-heading" style="border-color: var(--accent);">
 		<h2 id="reconcile-heading">
-			{en.reconcile.button}: {reconcilePreview.account.name}
+			{s.reconcile.button}: {reconcilePreview.account.name}
 		</h2>
 		<p style="font-size: 1.05rem; font-weight: 600; margin: 0 0 0.5rem;">
-			{en.reconcile.question(
-				formatAccountBalance(reconcilePreview.clearedBalance, reconcilePreview.account.class)
+			{s.reconcile.question(
+				formatAccountBalance(
+					reconcilePreview.clearedBalance,
+					reconcilePreview.account.class,
+					s.common.owedPrefix
+				)
 			)}
 		</p>
 		<p class="muted" style="margin: 0 0 0.75rem;">
@@ -402,7 +408,7 @@
 					disabled={saving}
 					onclick={handleClearThroughToday}
 				>
-					{en.reconcile.clearThroughToday}
+					{s.reconcile.clearThroughToday}
 				</button>
 			</div>
 		{/if}
@@ -415,7 +421,7 @@
 					disabled={saving}
 					onclick={() => submitReconcile(false)}
 				>
-					{en.reconcile.yesButton}
+					{s.reconcile.yesButton}
 				</button>
 				<button
 					type="button"
@@ -423,16 +429,16 @@
 					disabled={saving}
 					onclick={() => (reconcileEnteringActual = true)}
 				>
-					{en.reconcile.noButton}
+					{s.reconcile.noButton}
 				</button>
 				<button type="button" class="btn" onclick={() => (reconcilePreview = null)}>
-					{en.common.cancel}
+					{s.common.cancel}
 				</button>
 			</div>
 		{:else}
 			<div class="form-grid">
 				<div class="field">
-					<label for="rec-actual">{en.reconcile.actualBalanceLabel}</label>
+					<label for="rec-actual">{s.reconcile.actualBalanceLabel}</label>
 					<input
 						id="rec-actual"
 						type="text"
@@ -441,9 +447,9 @@
 					/>
 				</div>
 				<div class="field">
-					<span class="field-label">{en.reconcile.differenceLabel}</span>
+					<span class="field-label">{s.reconcile.differenceLabel}</span>
 					<div class="stat-value num">
-						{reconcileDiffFen === null ? en.common.none : formatSignedCny(reconcileDiffFen)}
+						{reconcileDiffFen === null ? s.common.none : formatSignedCny(reconcileDiffFen)}
 					</div>
 				</div>
 			</div>
@@ -454,23 +460,23 @@
 					disabled={saving || reconcileDiffFen === null}
 					onclick={() => submitReconcile(reconcileDiffFen !== 0)}
 				>
-					{reconcileDiffFen === 0 ? en.reconcile.yesButton : en.reconcile.createAdjustmentButton}
+					{reconcileDiffFen === 0 ? s.reconcile.yesButton : s.reconcile.createAdjustmentButton}
 				</button>
 				<button type="button" class="btn" onclick={() => (reconcileEnteringActual = false)}>
-					{en.common.cancel}
+					{s.common.cancel}
 				</button>
 			</div>
 		{/if}
 
 		{#if reconcileHistory.length > 0}
 			<div style="margin-top: 1rem;">
-				<h3 style="margin: 0 0 0.4rem; font-size: 0.95rem;">{en.reconcile.historyTitle}</h3>
+				<h3 style="margin: 0 0 0.4rem; font-size: 0.95rem;">{s.reconcile.historyTitle}</h3>
 				<table>
 					<thead>
 						<tr>
-							<th>{en.common.date}</th>
-							<th class="num">Confirmed balance</th>
-							<th class="num">Adjustment</th>
+							<th>{s.common.date}</th>
+							<th class="num">{s.reconcile.confirmedBalance}</th>
+							<th class="num">{s.reconcile.adjustment}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -481,7 +487,7 @@
 								<td class="num">
 									{rec.adjustmentAmount !== null
 										? formatSignedCny(rec.adjustmentAmount)
-										: en.common.none}
+										: s.common.none}
 								</td>
 							</tr>
 						{/each}
@@ -494,28 +500,28 @@
 
 {#if data.accounts.length === 0}
 	<section class="card">
-		<p class="muted">{en.accounts.empty}</p>
+		<p class="muted">{s.accounts.empty}</p>
 	</section>
 {:else}
 	{#each [{ key: 'cash' as const, items: cashAccounts }, { key: 'credit' as const, items: creditAccounts }] as group (group.key)}
 		<section class="card" aria-labelledby={`group-${group.key}`}>
-			<h2 id={`group-${group.key}`}>{en.accountClasses[group.key]}</h2>
+			<h2 id={`group-${group.key}`}>{s.accountClasses[group.key]}</h2>
 			<p class="muted" style="margin: -0.4rem 0 0.75rem;">
-				{en.accountClassDescriptions[group.key]}
+				{s.accountClassDescriptions[group.key]}
 			</p>
 			{#if group.items.length === 0}
-				<p class="muted">{en.accounts.noGroupAccounts}</p>
+				<p class="muted">{s.accounts.noGroupAccounts}</p>
 			{:else}
 				<div class="table-wrap">
 					<table>
 						<thead>
 							<tr>
-								<th>{en.accounts.nameLabel}</th>
-								<th>{en.accounts.typeLabel}</th>
-								<th>{en.accounts.openingDateLabel}</th>
-								<th class="num">{en.reconcile.clearedBalance}</th>
-								<th class="num">Balance</th>
-								<th>{en.common.actions}</th>
+								<th>{s.accounts.nameLabel}</th>
+								<th>{s.accounts.typeLabel}</th>
+								<th>{s.accounts.openingDateLabel}</th>
+								<th class="num">{s.reconcile.clearedBalance}</th>
+								<th class="num">{s.common.balance}</th>
+								<th>{s.common.actions}</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -531,20 +537,20 @@
 													disabled={saving}
 													onclick={() => commitRename(acc.id)}
 												>
-													{en.common.save}
+													{s.common.save}
 												</button>
 												<button
 													type="button"
 													class="btn btn-sm"
 													onclick={() => (renamingId = null)}
 												>
-													{en.common.cancel}
+													{s.common.cancel}
 												</button>
 											</div>
 										{:else}
 											{acc.name}
 											{#if acc.archived}
-												<span class="badge">{en.common.archived}</span>
+												<span class="badge">{s.common.archived}</span>
 											{/if}
 										{/if}
 
@@ -564,26 +570,26 @@
 														disabled={saving}
 														onclick={() => commitOpening(acc.id)}
 													>
-														{en.common.save}
+														{s.common.save}
 													</button>
 													<button
 														type="button"
 														class="btn btn-sm"
 														onclick={() => (editingOpeningId = null)}
 													>
-														{en.common.cancel}
+														{s.common.cancel}
 													</button>
 												</div>
 											</div>
 										{/if}
 									</td>
-									<td>{en.accountTypes[acc.type]}</td>
-									<td class="num">{acc.openingDate ?? en.common.none}</td>
+									<td>{s.accountTypes[acc.type]}</td>
+									<td class="num">{acc.openingDate ?? s.common.none}</td>
 									<td class="num">
-										{formatAccountBalance(acc.clearedBalance, acc.class)}
+										{formatAccountBalance(acc.clearedBalance, acc.class, s.common.owedPrefix)}
 									</td>
 									<td class={`num ${acc.balance < 0 ? 'negative' : ''}`}>
-										{formatAccountBalance(acc.balance, acc.class)}
+										{formatAccountBalance(acc.balance, acc.class, s.common.owedPrefix)}
 									</td>
 									<td>
 										<div class="tag-row">
@@ -594,7 +600,7 @@
 													disabled={saving}
 													onclick={() => openReconcile(acc)}
 												>
-													{en.reconcile.button}
+													{s.reconcile.button}
 												</button>
 											{/if}
 											<button
@@ -607,7 +613,7 @@
 													editingOpeningId = null;
 												}}
 											>
-												{en.common.rename}
+												{s.common.rename}
 											</button>
 											{#if !acc.archived}
 												<button
@@ -616,7 +622,7 @@
 													disabled={saving}
 													onclick={() => startEditOpening(acc)}
 												>
-													{en.accounts.editOpeningButton}
+													{s.accounts.editOpeningButton}
 												</button>
 											{/if}
 											<button
@@ -625,7 +631,7 @@
 												disabled={saving}
 												onclick={() => toggleArchive(acc)}
 											>
-												{acc.archived ? en.common.restore : en.common.archive}
+												{acc.archived ? s.common.restore : s.common.archive}
 											</button>
 											<button
 												type="button"
@@ -633,7 +639,7 @@
 												disabled={saving}
 												onclick={() => removeAccount(acc)}
 											>
-												{en.common.delete}
+												{s.common.delete}
 											</button>
 										</div>
 									</td>

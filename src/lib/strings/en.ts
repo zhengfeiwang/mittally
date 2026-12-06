@@ -6,7 +6,10 @@ export const en = {
 		currency: 'CNY',
 		tagline: 'Personal transaction & tag tracker',
 		demoBadge: 'DEMO DATA',
-		demoTitle: 'Using local demo database (data/dev.sqlite)'
+		demoTitle: 'Using local demo database (data/dev.sqlite)',
+		switchToEn: 'EN',
+		switchToZh: '中文',
+		languageToggleLabel: 'Switch language'
 	},
 	nav: {
 		register: 'Register',
@@ -42,6 +45,8 @@ export const en = {
 		account: 'Account',
 		category: 'Category',
 		date: 'Date',
+		month: 'Month',
+		balance: 'Balance',
 		amount: 'Amount (CNY)',
 		payee: 'Payee',
 		notes: 'Notes',
@@ -53,10 +58,13 @@ export const en = {
 		signedNet: 'Signed net',
 		lines: 'Lines',
 		transactions: 'Transactions',
+		entriesCount: (n: number) => `${n} entries`,
 		owedPrefix: 'Owed',
 		actions: 'Actions',
 		search: 'Search',
 		searchPlaceholder: 'Payee or notes…',
+		multiple: 'Multiple',
+		selectTagPlaceholder: 'Select tag…',
 		genericError: 'Something went wrong. Please try again.'
 	},
 	accountClasses: {
@@ -121,6 +129,7 @@ export const en = {
 		addTagButton: 'Add tag',
 		selectExistingTagHint: (name: string) => `Will select existing tag "${name}"`,
 		splitToggle: 'Split into multiple lines',
+		singleLineToggle: 'Use single line',
 		addLineButton: 'Add line',
 		removeLineButton: 'Remove',
 		remainingUnassigned: 'Remaining unassigned',
@@ -143,6 +152,7 @@ export const en = {
 		bulkRemoveTag: 'Remove tag from selected',
 		bulkApply: 'Apply bulk tag',
 		splitBadge: (n: number) => `Split (${n})`,
+		loadMore: (shown: number, total: number) => `Load more (${shown} of ${total})`,
 		empty: 'No matching transactions.'
 	},
 	tags: {
@@ -182,6 +192,8 @@ export const en = {
 	reconcile: {
 		button: 'Reconcile',
 		clearedBalance: 'Cleared balance',
+		confirmedBalance: 'Confirmed balance',
+		adjustment: 'Adjustment',
 		question: (amount: string) => `Is your current balance ${amount}?`,
 		yesButton: 'Yes — reconcile',
 		noButton: 'No — enter actual balance',
@@ -219,4 +231,6 @@ export const en = {
 			'Activity totals include ordinary lines only (opening balances, transfers, and reconciliation adjustments are excluded). Click any row to inspect contributing entries.',
 		empty: 'No matching ordinary activity in this range.'
 	}
-} as const;
+};
+
+export type Strings = typeof en;

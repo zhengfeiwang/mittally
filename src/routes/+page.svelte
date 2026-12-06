@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import { fenToDecimalString, formatCny, formatSignedCny, parseFenInput } from '$lib/format';
-	import { en } from '$lib/strings/en';
+	import { getStrings } from '$lib/strings';
 	import type {
 		ClearedState,
 		MoneyDirection,
@@ -14,6 +14,8 @@
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+
+	let s = $derived(getStrings(data.locale));
 
 	let activeAccounts = $derived(data.accounts.filter((a) => !a.archived));
 	let cashAccounts = $derived(activeAccounts.filter((a) => a.class === 'cash'));
@@ -365,7 +367,7 @@
 			tagDraft = '';
 			window.scrollTo({ top: 0, behavior: 'smooth' });
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		}
 	}
 
@@ -398,7 +400,7 @@
 						body: payload
 					});
 					resetForm();
-					savedNotice = en.register.updatedNotice;
+					savedNotice = s.register.updatedNotice;
 				} else {
 					await apiRequest('/api/transfers', {
 						method: 'POST',
@@ -406,7 +408,7 @@
 						body: payload
 					});
 					resetForm();
-					savedNotice = en.register.transferSavedNotice;
+					savedNotice = s.register.transferSavedNotice;
 				}
 			} else {
 				const payload = isSplit
@@ -445,7 +447,7 @@
 						body: payload
 					});
 					resetForm();
-					savedNotice = en.register.updatedNotice;
+					savedNotice = s.register.updatedNotice;
 				} else {
 					await apiRequest('/api/transactions', {
 						method: 'POST',
@@ -453,7 +455,7 @@
 						body: payload
 					});
 					resetForm();
-					savedNotice = en.register.savedNotice;
+					savedNotice = s.register.savedNotice;
 				}
 			}
 
@@ -515,18 +517,18 @@
 							});
 						}
 						resetForm();
-						savedNotice = en.register.updatedNotice;
+						savedNotice = s.register.updatedNotice;
 						await invalidateAll();
 					} catch (retryErr) {
 						formError =
-							retryErr instanceof ApiClientError ? retryErr.message : en.common.genericError;
+							retryErr instanceof ApiClientError ? retryErr.message : s.common.genericError;
 					}
 				}
 			} else if (err instanceof ApiClientError) {
 				formError = err.message;
 				fieldErrors = err.fieldErrors;
 			} else {
-				formError = en.common.genericError;
+				formError = s.common.genericError;
 			}
 		} finally {
 			saving = false;
@@ -550,7 +552,7 @@
 			});
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		}
 	}
 
@@ -602,7 +604,7 @@
 		try {
 			await apiRequest(baseUrl, { method: 'DELETE' });
 			bulkSelectedIds = bulkSelectedIds.filter((id) => id !== txn.id);
-			savedNotice = en.register.deletedNotice;
+			savedNotice = s.register.deletedNotice;
 			await invalidateAll();
 		} catch (err) {
 			if (err instanceof ApiClientError && err.code === 'RECONCILED_CONFIRMATION_REQUIRED') {
@@ -610,15 +612,15 @@
 					try {
 						await apiRequest(`${baseUrl}?confirmReconciled=true`, { method: 'DELETE' });
 						bulkSelectedIds = bulkSelectedIds.filter((id) => id !== txn.id);
-						savedNotice = en.register.deletedNotice;
+						savedNotice = s.register.deletedNotice;
 						await invalidateAll();
 					} catch (retryErr) {
 						formError =
-							retryErr instanceof ApiClientError ? retryErr.message : en.common.genericError;
+							retryErr instanceof ApiClientError ? retryErr.message : s.common.genericError;
 					}
 				}
 			} else {
-				formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+				formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 			}
 		}
 	}
@@ -651,7 +653,7 @@
 			bulkSelectedIds = [];
 			await invalidateAll();
 		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : en.common.genericError;
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			bulkBusy = false;
 		}
@@ -712,20 +714,20 @@
 </script>
 
 <div class="page-header">
-	<h1>{en.register.title}</h1>
+	<h1>{s.register.title}</h1>
 </div>
 
 <section class="card" aria-labelledby="new-entry-heading">
 	<div class="page-header" style="margin-bottom: 0.75rem;">
 		<h2 id="new-entry-heading" style="margin: 0;">
 			{#if editingTxnId}
-				{en.register.editEntryTitle}
+				{s.register.editEntryTitle}
 			{:else if editingTransferId}
-				{en.register.editTransferTitle}
+				{s.register.editTransferTitle}
 			{:else if entryMode === 'transfer'}
-				{en.register.newTransferTitle}
+				{s.register.newTransferTitle}
 			{:else}
-				{en.register.newEntryTitle}
+				{s.register.newEntryTitle}
 			{/if}
 		</h2>
 
@@ -733,23 +735,23 @@
 			<div class="segmented" style="width: 240px;" role="radiogroup" aria-label="Entry type">
 				<label>
 					<input type="radio" name="entryMode" value="transaction" bind:group={entryMode} />
-					<span>{en.register.modeTransaction}</span>
+					<span>{s.register.modeTransaction}</span>
 				</label>
 				<label>
 					<input type="radio" name="entryMode" value="transfer" bind:group={entryMode} />
-					<span>{en.register.modeTransfer}</span>
+					<span>{s.register.modeTransfer}</span>
 				</label>
 			</div>
 		{/if}
 	</div>
 
 	{#if activeAccounts.length === 0}
-		<p class="muted">{en.register.noAccountsPrompt}</p>
+		<p class="muted">{s.register.noAccountsPrompt}</p>
 		<div class="actions">
-			<a class="btn btn-primary" href={resolve('/accounts')}>{en.register.goToAccounts}</a>
+			<a class="btn btn-primary" href={resolve('/accounts')}>{s.register.goToAccounts}</a>
 		</div>
 	{:else if entryMode === 'transfer' && activeAccounts.length < 2}
-		<p class="muted">{en.register.needTwoAccountsPrompt}</p>
+		<p class="muted">{s.register.needTwoAccountsPrompt}</p>
 	{:else}
 		{#if formError}
 			<div class="alert alert-error" role="alert">{formError}</div>
@@ -762,7 +764,7 @@
 			{#if entryMode === 'transfer'}
 				<div class="form-grid">
 					<div class="field">
-						<label for="trf-from">{en.register.fromAccount}</label>
+						<label for="trf-from">{s.register.fromAccount}</label>
 						<select
 							id="trf-from"
 							bind:value={fromAccountId}
@@ -778,7 +780,7 @@
 					</div>
 
 					<div class="field">
-						<label for="trf-to">{en.register.toAccount}</label>
+						<label for="trf-to">{s.register.toAccount}</label>
 						<select
 							id="trf-to"
 							bind:value={toAccountId}
@@ -794,7 +796,7 @@
 					</div>
 
 					<div class="field">
-						<label for="trf-date">{en.common.date}</label>
+						<label for="trf-date">{s.common.date}</label>
 						<input
 							id="trf-date"
 							type="date"
@@ -807,12 +809,12 @@
 					</div>
 
 					<div class="field">
-						<label for="trf-amount">{en.common.amount}</label>
+						<label for="trf-amount">{s.common.amount}</label>
 						<input
 							id="trf-amount"
 							type="text"
 							inputmode="decimal"
-							placeholder={en.register.amountPlaceholder}
+							placeholder={s.register.amountPlaceholder}
 							bind:value={amount}
 							aria-invalid={fieldErrors.amount ? 'true' : undefined}
 						/>
@@ -822,28 +824,28 @@
 					</div>
 
 					<div class="field field-full">
-						<label for="trf-notes">{en.common.notes}</label>
+						<label for="trf-notes">{s.common.notes}</label>
 						<input id="trf-notes" type="text" bind:value={notes} />
 					</div>
 				</div>
 			{:else}
 				<div class="form-grid">
 					<div class="field">
-						<label for="txn-account">{en.common.account}</label>
+						<label for="txn-account">{s.common.account}</label>
 						<select
 							id="txn-account"
 							bind:value={accountId}
 							aria-invalid={fieldErrors.accountId ? 'true' : undefined}
 						>
 							{#if cashAccounts.length > 0}
-								<optgroup label={en.accountClasses.cash}>
+								<optgroup label={s.accountClasses.cash}>
 									{#each cashAccounts as acc (acc.id)}
 										<option value={acc.id}>{acc.name}</option>
 									{/each}
 								</optgroup>
 							{/if}
 							{#if creditAccounts.length > 0}
-								<optgroup label={en.accountClasses.credit}>
+								<optgroup label={s.accountClasses.credit}>
 									{#each creditAccounts as acc (acc.id)}
 										<option value={acc.id}>{acc.name}</option>
 									{/each}
@@ -856,7 +858,7 @@
 					</div>
 
 					<div class="field">
-						<label for="txn-date">{en.common.date}</label>
+						<label for="txn-date">{s.common.date}</label>
 						<input
 							id="txn-date"
 							type="date"
@@ -869,26 +871,26 @@
 					</div>
 
 					<div class="field">
-						<span class="field-label" id="direction-label">{en.common.direction}</span>
+						<span class="field-label" id="direction-label">{s.common.direction}</span>
 						<div class="segmented" role="radiogroup" aria-labelledby="direction-label">
 							<label>
 								<input type="radio" name="direction" value="out" bind:group={direction} />
-								<span>{en.common.moneyOut}</span>
+								<span>{s.common.moneyOut}</span>
 							</label>
 							<label>
 								<input type="radio" name="direction" value="in" bind:group={direction} />
-								<span>{en.common.moneyIn}</span>
+								<span>{s.common.moneyIn}</span>
 							</label>
 						</div>
 					</div>
 
 					<div class="field">
-						<label for="txn-amount">{en.common.amount}</label>
+						<label for="txn-amount">{s.common.amount}</label>
 						<input
 							id="txn-amount"
 							type="text"
 							inputmode="decimal"
-							placeholder={en.register.amountPlaceholder}
+							placeholder={s.register.amountPlaceholder}
 							bind:value={amount}
 							aria-invalid={fieldErrors.amount ? 'true' : undefined}
 						/>
@@ -898,12 +900,12 @@
 					</div>
 
 					<div class="field">
-						<label for="txn-payee">{en.common.payee}</label>
+						<label for="txn-payee">{s.common.payee}</label>
 						<input
 							id="txn-payee"
 							type="text"
 							list="payee-suggestions"
-							placeholder={en.register.payeePlaceholder}
+							placeholder={s.register.payeePlaceholder}
 							bind:value={payee}
 							oninput={handlePayeeInput}
 							onchange={handlePayeeInput}
@@ -921,13 +923,13 @@
 
 					{#if !isSplit}
 						<div class="field">
-							<label for="txn-category">{en.common.category}</label>
+							<label for="txn-category">{s.common.category}</label>
 							<select
 								id="txn-category"
 								bind:value={categoryId}
 								onchange={() => (userPickedCategory = Boolean(categoryId))}
 							>
-								<option value="">{en.common.uncategorized}</option>
+								<option value="">{s.common.uncategorized}</option>
 								{#each activeCategories as cat (cat.id)}
 									<option value={cat.id}>{cat.name}</option>
 								{/each}
@@ -936,11 +938,11 @@
 					{/if}
 
 					<div class="field">
-						<label for="txn-notes">{en.common.notes}</label>
+						<label for="txn-notes">{s.common.notes}</label>
 						<input
 							id="txn-notes"
 							type="text"
-							placeholder={en.register.notesPlaceholder}
+							placeholder={s.register.notesPlaceholder}
 							bind:value={notes}
 						/>
 					</div>
@@ -948,7 +950,7 @@
 
 				<div style="margin-top: 0.75rem;">
 					<button type="button" class="btn btn-sm" onclick={toggleSplitMode}>
-						{isSplit ? 'Use single line' : en.register.splitToggle}
+						{isSplit ? s.register.singleLineToggle : s.register.splitToggle}
 					</button>
 				</div>
 			{/if}
@@ -956,9 +958,9 @@
 			{#if entryMode === 'transaction' && isSplit}
 				<div style="margin-top: 0.85rem; display: flex; flex-direction: column; gap: 0.65rem;">
 					<div class="scope-bar">
-						<strong>{en.register.remainingUnassigned}:</strong>
+						<strong>{s.register.remainingUnassigned}:</strong>
 						<span class="num">
-							{splitRemainingFen === null ? en.common.none : formatSignedCny(splitRemainingFen)}
+							{splitRemainingFen === null ? s.common.none : formatSignedCny(splitRemainingFen)}
 						</span>
 					</div>
 					{#if fieldErrors.lines}
@@ -969,7 +971,7 @@
 						<div class="card" style="padding: 0.75rem; background: var(--surface-muted);">
 							<div class="form-grid">
 								<div class="field">
-									<label for={`line-amt-${line.key}`}>Line {idx + 1} {en.common.amount}</label>
+									<label for={`line-amt-${line.key}`}>Line {idx + 1} {s.common.amount}</label>
 									<input
 										id={`line-amt-${line.key}`}
 										type="text"
@@ -979,22 +981,22 @@
 									/>
 								</div>
 								<div class="field">
-									<label for={`line-cat-${line.key}`}>{en.common.category}</label>
+									<label for={`line-cat-${line.key}`}>{s.common.category}</label>
 									<select id={`line-cat-${line.key}`} bind:value={line.categoryId}>
-										<option value="">{en.common.uncategorized}</option>
+										<option value="">{s.common.uncategorized}</option>
 										{#each activeCategories as cat (cat.id)}
 											<option value={cat.id}>{cat.name}</option>
 										{/each}
 									</select>
 								</div>
 								<div class="field">
-									<label for={`line-memo-${line.key}`}>{en.common.memo}</label>
+									<label for={`line-memo-${line.key}`}>{s.common.memo}</label>
 									<input id={`line-memo-${line.key}`} type="text" bind:value={line.memo} />
 								</div>
 							</div>
 
 							<div class="field" style="margin-top: 0.5rem;">
-								<span class="field-label">Line {idx + 1} {en.common.tags}</span>
+								<span class="field-label">Line {idx + 1} {s.common.tags}</span>
 								<div class="tag-row">
 									{#each data.tags as tag (tag.id)}
 										{@const on = line.tagIds.includes(tag.id)}
@@ -1031,7 +1033,7 @@
 										class="btn btn-sm"
 										onclick={() => addSplitLineDraftTag(line.key)}
 									>
-										{en.register.addTagButton}
+										{s.register.addTagButton}
 									</button>
 									{#if splitLines.length > 2}
 										<button
@@ -1039,7 +1041,7 @@
 											class="btn btn-sm"
 											onclick={() => removeSplitLine(line.key)}
 										>
-											{en.register.removeLineButton}
+											{s.register.removeLineButton}
 										</button>
 									{/if}
 								</div>
@@ -1049,14 +1051,14 @@
 
 					<div>
 						<button type="button" class="btn btn-sm" onclick={addSplitLine}>
-							{en.register.addLineButton}
+							{s.register.addLineButton}
 						</button>
 					</div>
 				</div>
 			{:else}
 				<!-- Single-line or Transfer tags -->
 				<div class="field field-full" style="margin-top: 0.85rem;">
-					<label for="txn-tag-input">{en.register.tagsLabel}</label>
+					<label for="txn-tag-input">{s.register.tagsLabel}</label>
 
 					{#if selectedTagIds.length > 0 || pendingNewTags.length > 0}
 						<div class="tag-row" aria-label="Selected tags">
@@ -1094,18 +1096,18 @@
 						<input
 							id="txn-tag-input"
 							type="text"
-							placeholder={en.register.tagInputPlaceholder}
+							placeholder={s.register.tagInputPlaceholder}
 							bind:value={tagDraft}
 							onkeydown={handleTagKeydown}
 							aria-invalid={fieldErrors.tags ? 'true' : undefined}
 						/>
 						<button type="button" class="btn" onclick={addTagFromDraft}>
-							{en.register.addTagButton}
+							{s.register.addTagButton}
 						</button>
 					</div>
 
 					{#if matchingExistingTag}
-						<p class="field-hint">{en.register.selectExistingTagHint(matchingExistingTag.name)}</p>
+						<p class="field-hint">{s.register.selectExistingTagHint(matchingExistingTag.name)}</p>
 					{/if}
 					{#if fieldErrors.tags}
 						<p class="field-error">{fieldErrors.tags}</p>
@@ -1136,19 +1138,19 @@
 					disabled={saving || (isSplit && splitRemainingFen !== 0)}
 				>
 					{#if saving}
-						{en.common.saving}
+						{s.common.saving}
 					{:else if editingTxnId}
-						{en.register.updateButton}
+						{s.register.updateButton}
 					{:else if editingTransferId}
-						{en.register.updateTransferButton}
+						{s.register.updateTransferButton}
 					{:else if entryMode === 'transfer'}
-						{en.register.saveTransferButton}
+						{s.register.saveTransferButton}
 					{:else}
-						{en.register.saveButton}
+						{s.register.saveButton}
 					{/if}
 				</button>
 				{#if editingTxnId || editingTransferId}
-					<button type="button" class="btn" onclick={resetForm}>{en.common.cancel}</button>
+					<button type="button" class="btn" onclick={resetForm}>{s.common.cancel}</button>
 				{/if}
 			</div>
 		</form>
@@ -1157,13 +1159,13 @@
 
 <!-- Filters -->
 <section class="card" aria-labelledby="filters-heading">
-	<h2 id="filters-heading">{en.register.filtersHeading}</h2>
+	<h2 id="filters-heading">{s.register.filtersHeading}</h2>
 	<form onsubmit={applyFilters}>
 		<div class="form-grid">
 			<div class="field">
-				<label for="f-account">{en.common.account}</label>
+				<label for="f-account">{s.common.account}</label>
 				<select id="f-account" bind:value={fAccountId}>
-					<option value="">{en.common.allAccounts}</option>
+					<option value="">{s.common.allAccounts}</option>
 					{#each data.accounts as acc (acc.id)}
 						<option value={acc.id}>{acc.name}</option>
 					{/each}
@@ -1171,10 +1173,10 @@
 			</div>
 
 			<div class="field">
-				<label for="f-category">{en.common.category}</label>
+				<label for="f-category">{s.common.category}</label>
 				<select id="f-category" bind:value={fCategoryId}>
-					<option value="">{en.common.allCategories}</option>
-					<option value="uncategorized">{en.common.uncategorized}</option>
+					<option value="">{s.common.allCategories}</option>
+					<option value="uncategorized">{s.common.uncategorized}</option>
 					{#each data.categories as cat (cat.id)}
 						<option value={cat.id}>{cat.name}</option>
 					{/each}
@@ -1182,9 +1184,9 @@
 			</div>
 
 			<div class="field">
-				<label for="f-payee">{en.common.payee}</label>
+				<label for="f-payee">{s.common.payee}</label>
 				<select id="f-payee" bind:value={fPayeeId}>
-					<option value="">{en.common.allPayees}</option>
+					<option value="">{s.common.allPayees}</option>
 					{#each data.payees as p (p.id)}
 						<option value={p.id}>{p.name}</option>
 					{/each}
@@ -1192,30 +1194,30 @@
 			</div>
 
 			<div class="field">
-				<label for="f-direction">{en.common.direction}</label>
+				<label for="f-direction">{s.common.direction}</label>
 				<select id="f-direction" bind:value={fDirection}>
-					<option value="">{en.common.allDirections}</option>
-					<option value="out">{en.common.moneyOut}</option>
-					<option value="in">{en.common.moneyIn}</option>
+					<option value="">{s.common.allDirections}</option>
+					<option value="out">{s.common.moneyOut}</option>
+					<option value="in">{s.common.moneyIn}</option>
 				</select>
 			</div>
 
 			<div class="field">
-				<label for="f-from">{en.common.fromDate}</label>
+				<label for="f-from">{s.common.fromDate}</label>
 				<input id="f-from" type="date" bind:value={fDateFrom} />
 			</div>
 
 			<div class="field">
-				<label for="f-to">{en.common.toDate}</label>
+				<label for="f-to">{s.common.toDate}</label>
 				<input id="f-to" type="date" bind:value={fDateTo} />
 			</div>
 
 			<div class="field">
-				<label for="f-query">{en.common.search}</label>
+				<label for="f-query">{s.common.search}</label>
 				<input
 					id="f-query"
 					type="text"
-					placeholder={en.common.searchPlaceholder}
+					placeholder={s.common.searchPlaceholder}
 					bind:value={fQuery}
 				/>
 			</div>
@@ -1223,7 +1225,7 @@
 
 		{#if data.allTags.length > 0}
 			<div class="field" style="margin-top: 0.75rem;">
-				<span class="field-label">{en.common.tags}</span>
+				<span class="field-label">{s.common.tags}</span>
 				<div class="tag-row">
 					{#each data.allTags as tag (tag.id)}
 						{@const on = !fUntagged && fTagIds.includes(tag.id)}
@@ -1245,7 +1247,7 @@
 							disabled={fUntagged}
 							bind:group={fTagMode}
 						/>
-						<span>{en.register.tagModeAny}</span>
+						<span>{s.register.tagModeAny}</span>
 					</label>
 					<label style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;">
 						<input
@@ -1255,7 +1257,7 @@
 							disabled={fUntagged}
 							bind:group={fTagMode}
 						/>
-						<span>{en.register.tagModeAll}</span>
+						<span>{s.register.tagModeAll}</span>
 					</label>
 					<label style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;">
 						<input
@@ -1266,34 +1268,34 @@
 								if (fUntagged) fTagIds = [];
 							}}
 						/>
-						<span>{en.register.untaggedOnly}</span>
+						<span>{s.register.untaggedOnly}</span>
 					</label>
 				</div>
 			</div>
 		{/if}
 
 		<div class="actions">
-			<button type="submit" class="btn btn-primary btn-sm">{en.common.apply}</button>
+			<button type="submit" class="btn btn-primary btn-sm">{s.common.apply}</button>
 			{#if hasActiveFilters}
-				<a class="btn btn-sm" href={resolve('/')}>{en.common.reset}</a>
+				<a class="btn btn-sm" href={resolve('/')}>{s.common.reset}</a>
 			{/if}
 		</div>
 	</form>
 </section>
 
 <section class="card" aria-labelledby="activity-summary-heading">
-	<h2 id="activity-summary-heading">{en.register.activityHeading}</h2>
+	<h2 id="activity-summary-heading">{s.register.activityHeading}</h2>
 	<div class="summary-grid">
 		<div class="stat">
-			<div class="stat-label">{en.common.moneyOut}</div>
+			<div class="stat-label">{s.common.moneyOut}</div>
 			<div class="stat-value num">{formatCny(data.summary.moneyOut)}</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.moneyIn}</div>
+			<div class="stat-label">{s.common.moneyIn}</div>
 			<div class="stat-value num">{formatCny(data.summary.moneyIn)}</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.signedNet}</div>
+			<div class="stat-label">{s.common.signedNet}</div>
 			<div
 				class={`stat-value num ${data.summary.net > 0 ? 'positive' : data.summary.net < 0 ? 'negative' : ''}`}
 			>
@@ -1301,25 +1303,25 @@
 			</div>
 		</div>
 		<div class="stat">
-			<div class="stat-label">{en.common.lines} / {en.common.transactions}</div>
+			<div class="stat-label">{s.common.lines} / {s.common.transactions}</div>
 			<div class="stat-value num">{data.summary.count} / {data.summary.transactionCount}</div>
 		</div>
 	</div>
-	<p class="muted" style="margin: 0.65rem 0 0;">{en.register.activityExclusionNote}</p>
+	<p class="muted" style="margin: 0.65rem 0 0;">{s.register.activityExclusionNote}</p>
 </section>
 
 <section class="card" aria-labelledby="register-list-heading">
 	<div class="page-header" style="margin-bottom: 0.75rem;">
-		<h2 id="register-list-heading" style="margin: 0;">{en.common.transactions}</h2>
+		<h2 id="register-list-heading" style="margin: 0;">{s.common.transactions}</h2>
 		{#if bulkSelectedIds.length > 0 && data.tags.length > 0}
 			<div class="tag-row">
-				<span class="badge">{en.register.bulkSelected(bulkSelectedIds.length)}</span>
+				<span class="badge">{s.register.bulkSelected(bulkSelectedIds.length)}</span>
 				<select aria-label="Bulk tag action" bind:value={bulkAction} style="width: auto;">
-					<option value="add">{en.register.bulkAddTag}</option>
-					<option value="remove">{en.register.bulkRemoveTag}</option>
+					<option value="add">{s.register.bulkAddTag}</option>
+					<option value="remove">{s.register.bulkRemoveTag}</option>
 				</select>
 				<select aria-label="Bulk tag" bind:value={bulkTagId} style="width: auto;">
-					<option value="">Select tag…</option>
+					<option value="">{s.common.selectTagPlaceholder}</option>
 					{#each data.tags as t (t.id)}
 						<option value={t.id}>{t.name}</option>
 					{/each}
@@ -1330,14 +1332,14 @@
 					disabled={bulkBusy || !bulkTagId}
 					onclick={applyBulkTags}
 				>
-					{en.register.bulkApply}
+					{s.register.bulkApply}
 				</button>
 			</div>
 		{/if}
 	</div>
 
 	{#if displayedTransactions.length === 0}
-		<p class="muted">{en.register.empty}</p>
+		<p class="muted">{s.register.empty}</p>
 	{:else}
 		<div class="table-wrap">
 			<table>
@@ -1345,13 +1347,13 @@
 					<tr>
 						<th style="width: 28px;"><span class="muted">Sel</span></th>
 						<th style="width: 34px;" title="Cleared state"><span class="muted">Clr</span></th>
-						<th>{en.common.date}</th>
-						<th>{en.common.account}</th>
-						<th>{en.common.payee}</th>
-						<th>{en.common.category}</th>
-						<th>{en.common.tags}</th>
-						<th class="num">{en.common.amount}</th>
-						<th>{en.common.actions}</th>
+						<th>{s.common.date}</th>
+						<th>{s.common.account}</th>
+						<th>{s.common.payee}</th>
+						<th>{s.common.category}</th>
+						<th>{s.common.tags}</th>
+						<th class="num">{s.common.amount}</th>
+						<th>{s.common.actions}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -1375,8 +1377,8 @@
 									type="button"
 									class="badge"
 									style={`border: none; cursor: ${txn.kind === 'opening_balance' ? 'default' : 'pointer'};`}
-									title={en.reconcile.clearedStates[txn.cleared]}
-									aria-label={`${en.reconcile.clearedStates[txn.cleared]} — toggle cleared`}
+									title={s.reconcile.clearedStates[txn.cleared]}
+									aria-label={`${s.reconcile.clearedStates[txn.cleared]} — toggle cleared`}
 									disabled={txn.kind === 'opening_balance'}
 									onclick={() => toggleCleared(txn)}
 								>
@@ -1391,11 +1393,11 @@
 										{txn.amount < 0
 											? `Transfer → ${txn.counterpartAccountName}`
 											: `Transfer ← ${txn.counterpartAccountName}`}
-										<span class="badge">{en.transactionKinds.transfer}</span>
+										<span class="badge">{s.transactionKinds.transfer}</span>
 									{:else}
-										{txn.payeeName ?? en.transactionKinds[txn.kind]}
+										{txn.payeeName ?? s.transactionKinds[txn.kind]}
 										{#if txn.kind !== 'ordinary'}
-											<span class="badge">{en.transactionKinds[txn.kind]}</span>
+											<span class="badge">{s.transactionKinds[txn.kind]}</span>
 										{/if}
 									{/if}
 									{#if isMultiLine}
@@ -1405,7 +1407,7 @@
 											style="border: none; cursor: pointer;"
 											onclick={() => toggleExpanded(txn.id)}
 										>
-											{en.register.splitBadge(txn.lines.length)}
+											{s.register.splitBadge(txn.lines.length)}
 											{isExpanded ? '▾' : '▸'}
 										</button>
 									{/if}
@@ -1416,9 +1418,9 @@
 							</td>
 							<td>
 								{#if isMultiLine}
-									<span class="muted">Multiple</span>
+									<span class="muted">{s.common.multiple}</span>
 								{:else}
-									{txn.lines[0]?.categoryName ?? en.common.none}
+									{txn.lines[0]?.categoryName ?? s.common.none}
 								{/if}
 							</td>
 							<td>
@@ -1439,10 +1441,10 @@
 											class="btn btn-sm"
 											onclick={() => startEditTransaction(txn)}
 										>
-											{en.common.edit}
+											{s.common.edit}
 										</button>
 										<button type="button" class="btn btn-sm" onclick={() => handleDelete(txn)}>
-											{en.common.delete}
+											{s.common.delete}
 										</button>
 									</div>
 								{:else if txn.kind === 'transfer' && txn.transferId}
@@ -1452,10 +1454,10 @@
 											class="btn btn-sm"
 											onclick={() => startEditTransfer(txn.transferId!)}
 										>
-											{en.common.edit}
+											{s.common.edit}
 										</button>
 										<button type="button" class="btn btn-sm" onclick={() => handleDelete(txn)}>
-											{en.common.delete}
+											{s.common.delete}
 										</button>
 									</div>
 								{/if}
@@ -1470,7 +1472,7 @@
 									<td></td>
 									<td></td>
 									<td class="muted">{line.memo ?? `Line ${line.position + 1}`}</td>
-									<td>{line.categoryName ?? en.common.uncategorized}</td>
+									<td>{line.categoryName ?? s.common.uncategorized}</td>
 									<td>
 										<div class="tag-row">
 											{#each line.tags as tag (tag.id)}
@@ -1497,8 +1499,8 @@
 			<div class="actions">
 				<button type="button" class="btn btn-sm" disabled={loadingMore} onclick={loadMore}>
 					{loadingMore
-						? en.common.loading
-						: `Load more (${displayedTransactions.length} of ${data.totalCount})`}
+						? s.common.loading
+						: s.register.loadMore(displayedTransactions.length, data.totalCount)}
 				</button>
 			</div>
 		{/if}

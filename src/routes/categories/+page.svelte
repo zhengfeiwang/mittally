@@ -2,11 +2,13 @@
 	import { invalidateAll } from '$app/navigation';
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import { formatCny, formatSignedCny } from '$lib/format';
-	import { en } from '$lib/strings/en';
+	import { getStrings } from '$lib/strings';
 	import type { CategorySummary } from '$lib/types';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+
+	let s = $derived(getStrings(data.locale));
 
 	let newName = $state('');
 	let busy = $state(false);
@@ -24,7 +26,7 @@
 			newName = '';
 			await invalidateAll();
 		} catch (err) {
-			errorMsg = err instanceof ApiClientError ? err.message : en.common.genericError;
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			busy = false;
 		}
@@ -39,7 +41,7 @@
 			renamingId = null;
 			await invalidateAll();
 		} catch (err) {
-			errorMsg = err instanceof ApiClientError ? err.message : en.common.genericError;
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			busy = false;
 		}
@@ -54,7 +56,7 @@
 			});
 			await invalidateAll();
 		} catch (err) {
-			errorMsg = err instanceof ApiClientError ? err.message : en.common.genericError;
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			busy = false;
 		}
@@ -68,7 +70,7 @@
 			await apiRequest(`/api/categories/${c.id}`, { method: 'DELETE' });
 			await invalidateAll();
 		} catch (err) {
-			errorMsg = err instanceof ApiClientError ? err.message : en.common.genericError;
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			busy = false;
 		}
@@ -76,11 +78,11 @@
 </script>
 
 <div class="page-header">
-	<h1>{en.categories.title}</h1>
+	<h1>{s.categories.title}</h1>
 </div>
 
 <section class="card" aria-labelledby="create-cat-heading">
-	<h2 id="create-cat-heading">{en.categories.createTitle}</h2>
+	<h2 id="create-cat-heading">{s.categories.createTitle}</h2>
 	{#if errorMsg}
 		<div class="alert alert-error" role="alert">{errorMsg}</div>
 	{/if}
@@ -88,17 +90,17 @@
 	<form onsubmit={handleCreate} novalidate>
 		<div class="tag-input-row">
 			<div class="field" style="flex: 1;">
-				<label for="new-cat-name">{en.categories.nameLabel}</label>
+				<label for="new-cat-name">{s.categories.nameLabel}</label>
 				<input
 					id="new-cat-name"
 					type="text"
-					placeholder={en.categories.namePlaceholder}
+					placeholder={s.categories.namePlaceholder}
 					bind:value={newName}
 				/>
 			</div>
 			<div style="align-self: flex-end;">
 				<button type="submit" class="btn btn-primary" disabled={busy}>
-					{en.categories.createButton}
+					{s.categories.createButton}
 				</button>
 			</div>
 		</div>
@@ -106,20 +108,20 @@
 </section>
 
 <section class="card">
-	<h2>{en.categories.title}</h2>
+	<h2>{s.categories.title}</h2>
 	{#if data.categories.length === 0}
-		<p class="muted">{en.categories.empty}</p>
+		<p class="muted">{s.categories.empty}</p>
 	{:else}
 		<div class="table-wrap">
 			<table>
 				<thead>
 					<tr>
-						<th>{en.categories.nameLabel}</th>
-						<th class="num">{en.common.lines} / {en.common.transactions}</th>
-						<th class="num">{en.common.moneyOut}</th>
-						<th class="num">{en.common.moneyIn}</th>
-						<th class="num">{en.common.signedNet}</th>
-						<th>{en.common.actions}</th>
+						<th>{s.categories.nameLabel}</th>
+						<th class="num">{s.common.lines} / {s.common.transactions}</th>
+						<th class="num">{s.common.moneyOut}</th>
+						<th class="num">{s.common.moneyIn}</th>
+						<th class="num">{s.common.signedNet}</th>
+						<th>{s.common.actions}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -135,16 +137,16 @@
 											disabled={busy}
 											onclick={() => commitRename(cat.id)}
 										>
-											{en.common.save}
+											{s.common.save}
 										</button>
 										<button type="button" class="btn btn-sm" onclick={() => (renamingId = null)}>
-											{en.common.cancel}
+											{s.common.cancel}
 										</button>
 									</div>
 								{:else}
 									{cat.name}
 									{#if cat.archived}
-										<span class="badge">{en.common.archived}</span>
+										<span class="badge">{s.common.archived}</span>
 									{/if}
 								{/if}
 							</td>
@@ -167,7 +169,7 @@
 											renameValue = cat.name;
 										}}
 									>
-										{en.common.rename}
+										{s.common.rename}
 									</button>
 									<button
 										type="button"
@@ -175,7 +177,7 @@
 										disabled={busy}
 										onclick={() => toggleArchive(cat)}
 									>
-										{cat.archived ? en.common.restore : en.common.archive}
+										{cat.archived ? s.common.restore : s.common.archive}
 									</button>
 									{#if cat.usageCount === 0}
 										<button
@@ -184,7 +186,7 @@
 											disabled={busy}
 											onclick={() => removeCategory(cat)}
 										>
-											{en.common.delete}
+											{s.common.delete}
 										</button>
 									{/if}
 								</div>

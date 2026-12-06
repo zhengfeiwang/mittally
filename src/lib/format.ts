@@ -36,11 +36,15 @@ export function formatSignedCny(fen: number): string {
 }
 
 /**
- * Formats an account balance. Negative credit-class balances display as "Owed ¥X" (ACC-03).
+ * Formats an account balance. Negative credit-class balances display as "Owed ¥X" / "待还 ¥X" (ACC-03).
  */
-export function formatAccountBalance(fen: number, accountClass: AccountClass): string {
+export function formatAccountBalance(
+	fen: number,
+	accountClass: AccountClass,
+	owedPrefix: string = en.common.owedPrefix
+): string {
 	if (accountClass === 'credit' && fen < 0) {
-		return `${en.common.owedPrefix} ${formatCny(Math.abs(fen))}`;
+		return `${owedPrefix} ${formatCny(Math.abs(fen))}`;
 	}
 	return formatCny(fen);
 }
