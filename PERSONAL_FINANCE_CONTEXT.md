@@ -2,7 +2,7 @@
 
 **Handoff baseline:** `PERSONAL_FINANCE_PRD.md` v2.0 (updated 2026-12-03).
 
-**Current phase:** PRD v2.0 and `IMPLEMENTATION_PLAN.md` v2.0 approved; M0 foundations updated for v2 schema and fixtures; ready to execute **M1**.
+**Current phase:** Milestones **M0–M3 complete** (including Simplified Chinese default UI with `中文 / EN` toggle and `pnpm dev:personal` isolated local DB). Ready to execute **M4 (Scheduled transactions & Chinese working-day calendar)**.
 
 This document preserves the context of the owner's planning conversation so development can continue in a new repository without access to that conversation or the Actual Budget checkout.
 
@@ -231,12 +231,16 @@ CSV import, Actual/YNAB migration, and specialized reimbursement workflows remai
 
 ### Completed after this handoff
 
-- **`IMPLEMENTATION_PLAN.md`** (2026-09-21, revised to v2.0 on 2026-12-03) covering stack, schema, backend contracts, tests, local setup, deployment approach, and milestones M0–M7. Decisions recorded there: **SvelteKit (TypeScript) + better-sqlite3**, **English UI routed through an i18n-ready strings module**, and **Asia/Shanghai (UTC+8)** as the fixed timezone for “today” and monthly defaults.
-- **M0 Foundations** (2026-09-21; updated for v2.0 on 2026-12-03): SvelteKit scaffold, migration runner (`migrations/0001_init.sql`, v2 schema with cash/credit accounts, transaction lines, per-line tags, payees, schedules, Chinese working-day calendar, and reconciliations), pure domain modules (`money.ts`, `dates.ts`, `activity.ts`), PRD §10 seed fixtures A + B (`pnpm seed` verifies all expected balances), unit tests green, CI workflow. Note: pnpm 12 uses `allowBuilds` in `pnpm-workspace.yaml`; scripts run on Node native type stripping, so `src/lib/server` files import each other with explicit `.ts` extensions; M6 must verify `MIGRATIONS_DIR` resolution in the adapter-node bundle.
+- **`IMPLEMENTATION_PLAN.md`** (2026-09-21; revised to v2.0 on 2026-12-03; optional M8 post-launch infra upgrade added 2026-12-05) covering stack, schema, backend contracts, tests, local setup, deployment approach, and milestones M0–M8.
+- **M0 Foundations** (2026-09-21; updated for v2.0 on 2026-12-03): SvelteKit scaffold, migration runner (`migrations/0001_init.sql`), pure domain modules (`money.ts`, `dates.ts`, `activity.ts`, `names.ts`), PRD §10 seed fixtures A + B, CI workflow.
+- **M1 First workflow end-to-end** (2026-12-03): Cash/Credit accounts, single-line transactions, inline tag creation/assignment, tag totals view, and Playwright persistence test.
+- **M2 Core ledger, splits, payees & transfers** (2026-12-04): Split transactions with per-line categories & tags, managed payees (autocomplete, last-used category prefill, rename, merge, archive), flat categories, atomic paired transfers, edit/delete with `If-Version` stale-edit `409`, `Idempotency-Key` creates, full register filters (`Any/All`, `Untagged`, search), bulk tagging, and automated acceptance checks **1–12 & 18–22**.
+- **M3 Reports, daily UX & reconciliation** (2026-12-06): Portable SQL reports (Overview with separate Adjustments, Monthly, Category, Tag with custom date ranges/presets and drill-down), cleared/reconciled states with one-tap toggle, YNAB-style reconcile flow with adjustment posting, `409 RECONCILED_CONFIRMATION_REQUIRED` guard, cursor pagination with full-set summaries, and automated acceptance checks **13 & 23**.
+- **i18n & local workflow** (2026-12-06): Simplified Chinese (`zh`) as default display language with SSR `mittally_locale` cookie and `中文 / EN` header toggle (`src/lib/strings/zh.ts`, `en.ts`); `pnpm dev:personal` for `data/personal.sqlite`, `DEMO DATA` / `演示数据` badge on `data/dev.sqlite`, and seed safety guard. 123 Vitest tests + 4 Playwright E2E specs green.
 
 ### Immediate next deliverable
 
-Execute milestone **M1 (First workflow end-to-end)** from `IMPLEMENTATION_PLAN.md`: cash/credit account creation, single-line transaction entry, inline tag create/assign, tag view with totals, and a Playwright test proving persistence across reload. Before M4, confirm which Chinese holiday calendar years to bundle; before M6, confirm authentication method (plan recommends single-user password + session), backup destination/schedule/retention (plan recommends Azure Blob, nightly, 14 daily + 8 weekly), VM size, domain, and the browser test matrix.
+Execute milestone **M4 (Scheduled transactions & Chinese working-day calendar)** from `IMPLEMENTATION_PLAN.md`: pure recurrence & working-day shifting domain module, bundled Chinese holiday/makeup-workday calendar + editor UI, schedule templates, Needs-approval queue (approve / edit & approve / skip), greyed upcoming items in the register, and acceptance checks **24–26**. Before M6, confirm authentication method (plan recommends single-user password + session), backup destination/schedule/retention (plan recommends Azure Blob, nightly, 14 daily + 8 weekly), VM size, domain, and the browser test matrix.
 
 ## 10. Suggested Prompt for the New Repository
 

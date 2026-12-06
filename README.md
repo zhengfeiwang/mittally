@@ -1,42 +1,48 @@
-# sv
+# Mittally
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+A standalone personal transaction and tag tracker (CNY, single user, self-hosted SQLite) built with SvelteKit 2, Svelte 5, TypeScript, and `better-sqlite3`.
 
-## Creating a project
+## Current Progress
 
-If you're seeing this, you've probably already done this step. Congrats!
+- **M0 (Foundations):** Done — SvelteKit scaffold, SQLite migration runner, integer-fen money/date/activity domain modules, PRD §10 fixtures A + B.
+- **M1 (First workflow):** Done — Cash/Credit accounts, transaction entry, inline tags, tag totals, Playwright E2E.
+- **M2 (Core ledger):** Done — Split transactions with per-line categories & tags, managed payees (autocomplete, last-used category prefill, merge), flat categories, atomic transfers, edit/delete with `If-Version` stale-edit guard, `Idempotency-Key` creates, full register filters (`Any/All`, `Untagged`, search), and bulk tagging.
+- **M3 (Reports & reconciliation):** Done — Overview/Monthly/Category/Tag reports with custom date ranges & drill-down, cleared/reconciled states, YNAB-style reconcile flow with adjustments, reconciled-edit confirmation, and cursor pagination.
+- **QoL & i18n:** Simplified Chinese (`zh`) default UI with `中文 / EN` header toggle; `pnpm dev:personal` for an isolated personal SQLite DB alongside the seeded demo DB.
+- **Next:** **M4** (Scheduled transactions with approval queue & Chinese working-day calendar), followed by **M5** (Export/Restore), **M6** (Auth, HTTPS, Azure VM deploy & backups), **M7** (Launch), and optional **M8** (Post-launch infra upgrade).
 
-```sh
-# create a new project
-npx sv create my-app
+## Local Development
+
+```bash
+pnpm install
+pnpm seed        # seed data/dev.sqlite with PRD §10 fixtures A + B
+pnpm dev         # run against data/dev.sqlite (shows DEMO DATA / 演示数据 badge)
 ```
 
-To recreate this project with the same configuration:
+To run against an isolated personal database (never touched by `pnpm seed`):
 
-```sh
-# recreate this project
-pnpm dlx sv@0.17.1 create --template minimal --types ts --add prettier eslint vitest="usages:unit" sveltekit-adapter="adapter:node" --no-download-check --install pnpm .
+```bash
+pnpm dev:personal   # uses data/personal.sqlite
 ```
 
-## Developing
+Reset the demo database anytime:
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
-
-```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+```bash
+pnpm seed:reset
 ```
 
-## Building
+## Testing & Verification
 
-To create a production version of your app:
-
-```sh
-npm run build
+```bash
+pnpm test        # Vitest unit, service, and acceptance tests (123 tests)
+pnpm test:e2e    # Playwright browser E2E tests against an isolated temp DB (4 specs)
+pnpm check       # Svelte / TypeScript diagnostics
+pnpm lint        # Prettier + ESLint
+pnpm build       # Production @sveltejs/adapter-node build
 ```
 
-You can preview the production build with `npm run preview`.
+## Project Documentation
 
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+- [`PERSONAL_FINANCE_PRD.md`](PERSONAL_FINANCE_PRD.md) — Product requirements (v2.0) and acceptance fixtures.
+- [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — Architecture, schema, API contracts, and milestones (M0–M8).
+- [`PERSONAL_FINANCE_CONTEXT.md`](PERSONAL_FINANCE_CONTEXT.md) — Project handoff and current status.
