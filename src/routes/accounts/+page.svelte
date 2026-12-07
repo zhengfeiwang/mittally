@@ -47,10 +47,6 @@
 	let createExpanded = $state<boolean | null>(null);
 	let isCreateOpen = $derived(createExpanded ?? data.accounts.length === 0);
 
-	let editingOpeningId = $state<string | null>(null);
-	let editOpeningDate = $state('');
-	let editOpeningBalance = $state('0.00');
-
 	// Reconcile flow state (REC-01..07)
 	let reconcilePreview = $state<ReconcilePreview | null>(null);
 	let reconcileHistory = $state<ReconciliationRecord[]>([]);
@@ -152,33 +148,6 @@
 				adjustmentAmount !== null
 					? s.accounts.adjustedNotice(formatSignedCny(adjustmentAmount))
 					: s.accounts.updatedNotice;
-			await invalidateAll();
-		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
-		} finally {
-			saving = false;
-		}
-	}
-
-	function startEditOpening(acc: AccountSummary): void {
-		editingOpeningId = acc.id;
-		editOpeningDate = acc.openingDate ?? data.today;
-		editOpeningBalance = fenToDecimalString(acc.openingBalance);
-		renamingId = null;
-		formError = null;
-	}
-
-	async function commitOpening(id: string): Promise<void> {
-		saving = true;
-		formError = null;
-		notice = null;
-		try {
-			await apiRequest(`/api/accounts/${id}/opening-balance`, {
-				method: 'PUT',
-				body: { openingDate: editOpeningDate, openingBalance: editOpeningBalance }
-			});
-			editingOpeningId = null;
-			notice = 'Opening balance updated.';
 			await invalidateAll();
 		} catch (err) {
 			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
@@ -646,35 +615,6 @@
 												<div class="muted">{acc.notes}</div>
 											{/if}
 										{/if}
-
-										{#if editingOpeningId === acc.id}
-											<div class="form-grid" style="margin-top: 0.5rem;">
-												<input type="date" aria-label="Opening date" bind:value={editOpeningDate} />
-												<input
-													type="text"
-													inputmode="decimal"
-													aria-label="Opening balance"
-													bind:value={editOpeningBalance}
-												/>
-												<div class="tag-row">
-													<button
-														type="button"
-														class="btn btn-primary btn-sm"
-														disabled={saving}
-														onclick={() => commitOpening(acc.id)}
-													>
-														{s.common.save}
-													</button>
-													<button
-														type="button"
-														class="btn btn-sm"
-														onclick={() => (editingOpeningId = null)}
-													>
-														{s.common.cancel}
-													</button>
-												</div>
-											</div>
-										{/if}
 									</td>
 									<td>{s.accountTypes[acc.type]}</td>
 									<td class="num">{acc.openingDate ?? s.common.none}</td>
@@ -705,21 +645,10 @@
 													renameValue = acc.name;
 													editNotesValue = acc.notes ?? '';
 													editBalanceValue = fenToDecimalString(acc.balance);
-													editingOpeningId = null;
 												}}
 											>
 												{s.common.edit}
 											</button>
-											{#if !acc.archived}
-												<button
-													type="button"
-													class="btn btn-sm"
-													disabled={saving}
-													onclick={() => startEditOpening(acc)}
-												>
-													{s.accounts.editOpeningButton}
-												</button>
-											{/if}
 											<button
 												type="button"
 												class="btn btn-sm"

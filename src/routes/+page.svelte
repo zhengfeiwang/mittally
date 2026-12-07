@@ -211,6 +211,14 @@
 
 	let payeeComboboxOptions = $derived.by<ComboboxOption[]>(() => {
 		const opts: ComboboxOption[] = [];
+		for (const p of activePayees) {
+			opts.push({
+				value: `payee:${p.id}`,
+				label: p.name,
+				sublabel: p.lastCategoryName ?? undefined,
+				group: s.register.payeeGroupPayees
+			});
+		}
 		if (!editingTxnId && activeAccounts.length >= 2) {
 			for (const acc of activeAccounts) {
 				if (acc.id === accountId) continue;
@@ -223,14 +231,6 @@
 					keywords: `${acc.name} ${s.accountTypes[acc.type]} transfer 转账`
 				});
 			}
-		}
-		for (const p of activePayees) {
-			opts.push({
-				value: `payee:${p.id}`,
-				label: p.name,
-				sublabel: p.lastCategoryName ?? undefined,
-				group: s.register.payeeGroupPayees
-			});
 		}
 		return opts;
 	});
