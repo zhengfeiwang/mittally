@@ -155,6 +155,9 @@ export const zh: Strings = {
 		bulkRemoveTag: '批量移除标签',
 		bulkApply: '应用批量操作',
 		splitBadge: (n: number) => `拆分 (${n})`,
+		selectCol: '选择',
+		clearedCol: '状态',
+		clearedColTitle: '对账确认状态',
 		loadMore: (shown: number, total: number) => `加载更多（已显示 ${shown} / ${total}）`,
 		empty: '暂无匹配的交易记录。'
 	},

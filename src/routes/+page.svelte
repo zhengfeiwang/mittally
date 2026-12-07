@@ -1363,12 +1363,24 @@
 				<a href={resolve('/schedules')}>{s.nav.schedules}</a>
 			</p>
 		{/if}
+		<p
+			class="muted"
+			style="margin: 0 0 0.6rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; font-size: 0.82rem;"
+		>
+			<span><span class="badge">U</span> {s.reconcile.clearedStates.uncleared}</span>
+			<span><span class="badge">C</span> {s.reconcile.clearedStates.cleared}</span>
+			<span><span class="badge">R</span> {s.reconcile.clearedStates.reconciled}</span>
+		</p>
 		<div class="table-wrap">
 			<table>
 				<thead>
 					<tr>
-						<th style="width: 28px;"><span class="muted">Sel</span></th>
-						<th style="width: 34px;" title="Cleared state"><span class="muted">Clr</span></th>
+						<th style="width: 1%; white-space: nowrap;"
+							><span class="muted">{s.register.selectCol}</span></th
+						>
+						<th style="width: 1%; white-space: nowrap;" title={s.register.clearedColTitle}
+							><span class="muted">{s.register.clearedCol}</span></th
+						>
 						<th>{s.common.date}</th>
 						<th>{s.common.account}</th>
 						<th>{s.common.payee}</th>

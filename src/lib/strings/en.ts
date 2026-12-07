@@ -155,6 +155,9 @@ export const en = {
 		bulkRemoveTag: 'Remove tag from selected',
 		bulkApply: 'Apply bulk tag',
 		splitBadge: (n: number) => `Split (${n})`,
+		selectCol: 'Sel',
+		clearedCol: 'Clr',
+		clearedColTitle: 'Cleared state',
 		loadMore: (shown: number, total: number) => `Load more (${shown} of ${total})`,
 		empty: 'No matching transactions.'
 	},
