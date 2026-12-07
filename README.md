@@ -8,8 +8,10 @@ A standalone personal transaction and tag tracker (CNY, single user, self-hosted
 - **M1 (First workflow):** Done — Cash/Credit accounts, transaction entry, inline tags, tag totals, Playwright E2E.
 - **M2 (Core ledger):** Done — Split transactions with per-line categories & tags, managed payees (autocomplete, last-used category prefill, merge), flat categories, atomic transfers, edit/delete with `If-Version` stale-edit guard, `Idempotency-Key` creates, full register filters (`Any/All`, `Untagged`, search), and bulk tagging.
 - **M3 (Reports & reconciliation):** Done — Overview/Monthly/Category/Tag reports with custom date ranges & drill-down, cleared/reconciled states, YNAB-style reconcile flow with adjustments, reconciled-edit confirmation, and cursor pagination.
+- **M4 (Schedules & working-day calendar):** Done — Drift-free recurrence (`once`/`daily`/`weekly`/`monthly`/`yearly` with month-end clamping), Chinese working-day calendar (weekends, official holidays, 调休 makeup workdays) with editor UI, YNAB-style Needs-approval queue (approve / edit & approve / skip, nav badge), and greyed-out upcoming rows in Register.
+- **M5 (Recovery):** Done — Versioned full JSON export (`/api/export`), full invariant validation + automatic pre-restore safety backup + atomic replace-restore (`/api/restore` and `/settings` UI with typed confirmation), and migration upgrade tests.
 - **QoL & i18n:** Simplified Chinese (`zh`) default UI with `中文 / EN` header toggle; `pnpm dev:personal` for an isolated personal SQLite DB alongside the seeded demo DB.
-- **Next:** **M4** (Scheduled transactions with approval queue & Chinese working-day calendar), followed by **M5** (Export/Restore), **M6** (Auth, HTTPS, Azure VM deploy & backups), **M7** (Launch), and optional **M8** (Post-launch infra upgrade).
+- **Next:** **M6** (Production readiness: auth, HTTPS, Azure VM deploy, off-VM backups + scripted restore drill, 50k-row perf check, runbook), **M7** (Launch), and optional **M8** (Post-launch infra upgrade).
 
 ## Local Development
 
@@ -34,8 +36,8 @@ pnpm seed:reset
 ## Testing & Verification
 
 ```bash
-pnpm test        # Vitest unit, service, and acceptance tests (123 tests)
-pnpm test:e2e    # Playwright browser E2E tests against an isolated temp DB (4 specs)
+pnpm test        # Vitest unit, service, and acceptance tests (135 tests)
+pnpm test:e2e    # Playwright browser E2E tests against an isolated temp DB (6 specs)
 pnpm check       # Svelte / TypeScript diagnostics
 pnpm lint        # Prettier + ESLint
 pnpm build       # Production @sveltejs/adapter-node build

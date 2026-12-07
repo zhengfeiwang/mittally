@@ -15,6 +15,59 @@
 
 	let busy = $state(false);
 	let errorMsg = $state<string | null>(null);
+	let noticeMsg = $state<string | null>(null);
+
+	// Backup & Restore state
+	let restoreFileText = $state<string | null>(null);
+	let restoreFileName = $state('');
+	let restoreConfirmText = $state('');
+
+	async function handleFileChange(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) {
+			restoreFileText = null;
+			restoreFileName = '';
+			return;
+		}
+		restoreFileName = file.name;
+		restoreFileText = await file.text();
+		errorMsg = null;
+	}
+
+	async function handleRestore(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (busy || !restoreFileText) return;
+		if (restoreConfirmText.trim() !== s.settings.restoreConfirmWord) {
+			errorMsg = s.settings.restoreConfirmLabel;
+			return;
+		}
+		busy = true;
+		errorMsg = null;
+		noticeMsg = null;
+		try {
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(restoreFileText);
+			} catch {
+				errorMsg = 'Backup file is not valid JSON.';
+				return;
+			}
+			await apiRequest('/api/restore', {
+				method: 'POST',
+				body: { confirmReplace: true, backup: parsed }
+			});
+			restoreConfirmText = '';
+			restoreFileText = null;
+			restoreFileName = '';
+			noticeMsg = s.settings.restoredNotice;
+			await invalidateAll();
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		} finally {
+			busy = false;
+		}
+	}
 
 	$effect(() => {
 		if (!yearInput && data.today) yearInput = data.today.slice(0, 4);
@@ -93,6 +146,61 @@
 {#if errorMsg}
 	<div class="alert alert-error" role="alert">{errorMsg}</div>
 {/if}
+{#if noticeMsg}
+	<div class="alert alert-success" role="status">{noticeMsg}</div>
+{/if}
+
+<!-- Backup & Restore (STO-03..05) -->
+<section class="card" aria-labelledby="backup-heading">
+	<h2 id="backup-heading">{s.settings.backupTitle}</h2>
+	<p class="muted" style="margin: -0.25rem 0 0.85rem;">{s.settings.backupDescription}</p>
+	<div class="actions" style="margin-top: 0; margin-bottom: 1.25rem;">
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+		<a class="btn btn-primary" href="/api/export" download>
+			{s.settings.exportButton}
+		</a>
+	</div>
+
+	<h3 style="margin: 0 0 0.4rem; font-size: 0.95rem;">{s.settings.restoreTitle}</h3>
+	<p class="muted" style="margin: 0 0 0.75rem;">{s.settings.restoreWarning}</p>
+
+	<form onsubmit={handleRestore}>
+		<div class="form-grid">
+			<div class="field">
+				<label for="restore-file">{s.settings.restoreFileLabel}</label>
+				<input
+					id="restore-file"
+					type="file"
+					accept="application/json,.json"
+					onchange={handleFileChange}
+				/>
+				{#if restoreFileName}
+					<p class="field-hint">{restoreFileName}</p>
+				{/if}
+			</div>
+			<div class="field">
+				<label for="restore-confirm">{s.settings.restoreConfirmLabel}</label>
+				<input
+					id="restore-confirm"
+					type="text"
+					placeholder={s.settings.restoreConfirmWord}
+					bind:value={restoreConfirmText}
+				/>
+			</div>
+		</div>
+		<div class="actions">
+			<button
+				type="submit"
+				class="btn btn-primary btn-sm"
+				disabled={busy ||
+					!restoreFileText ||
+					restoreConfirmText.trim() !== s.settings.restoreConfirmWord}
+			>
+				{s.settings.restoreButton}
+			</button>
+		</div>
+	</form>
+</section>
 
 <section class="card" aria-labelledby="calendar-heading">
 	<h2 id="calendar-heading">{s.settings.calendarTitle}</h2>

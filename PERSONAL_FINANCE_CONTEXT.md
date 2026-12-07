@@ -2,7 +2,7 @@
 
 **Handoff baseline:** `PERSONAL_FINANCE_PRD.md` v2.0 (updated 2026-12-03).
 
-**Current phase:** Milestones **M0–M3 complete** (including Simplified Chinese default UI with `中文 / EN` toggle and `pnpm dev:personal` isolated local DB). Ready to execute **M4 (Scheduled transactions & Chinese working-day calendar)**.
+**Current phase:** Milestones **M0–M5 complete** (all core product features, Simplified Chinese default UI, and full export/restore recovery verified). Ready to confirm remaining M6 deployment choices and execute **M6 (Production readiness)**.
 
 This document preserves the context of the owner's planning conversation so development can continue in a new repository without access to that conversation or the Actual Budget checkout.
 
@@ -236,11 +236,13 @@ CSV import, Actual/YNAB migration, and specialized reimbursement workflows remai
 - **M1 First workflow end-to-end** (2026-12-03): Cash/Credit accounts, single-line transactions, inline tag creation/assignment, tag totals view, and Playwright persistence test.
 - **M2 Core ledger, splits, payees & transfers** (2026-12-04): Split transactions with per-line categories & tags, managed payees (autocomplete, last-used category prefill, rename, merge, archive), flat categories, atomic paired transfers, edit/delete with `If-Version` stale-edit `409`, `Idempotency-Key` creates, full register filters (`Any/All`, `Untagged`, search), bulk tagging, and automated acceptance checks **1–12 & 18–22**.
 - **M3 Reports, daily UX & reconciliation** (2026-12-06): Portable SQL reports (Overview with separate Adjustments, Monthly, Category, Tag with custom date ranges/presets and drill-down), cleared/reconciled states with one-tap toggle, YNAB-style reconcile flow with adjustment posting, `409 RECONCILED_CONFIRMATION_REQUIRED` guard, cursor pagination with full-set summaries, and automated acceptance checks **13 & 23**.
-- **i18n & local workflow** (2026-12-06): Simplified Chinese (`zh`) as default display language with SSR `mittally_locale` cookie and `中文 / EN` header toggle (`src/lib/strings/zh.ts`, `en.ts`); `pnpm dev:personal` for `data/personal.sqlite`, `DEMO DATA` / `演示数据` badge on `data/dev.sqlite`, and seed safety guard. 123 Vitest tests + 4 Playwright E2E specs green.
+- **i18n & local workflow** (2026-12-06): Simplified Chinese (`zh`) as default display language with SSR `mittally_locale` cookie and `中文 / EN` header toggle (`src/lib/strings/zh.ts`, `en.ts`); `pnpm dev:personal` for `data/personal.sqlite`, `DEMO DATA` / `演示数据` badge on `data/dev.sqlite`, and seed safety guard.
+- **M4 Scheduled transactions & Chinese working-day calendar** (2026-12-07): Pure recurrence + working-day shifting domain (`schedule.ts`), Chinese holiday/调休 calendar manager (`/settings`), schedule templates + YNAB-style Needs-approval queue (`/schedules` + nav badge + Edit & approve + Skip), greyed upcoming rows in Register, and acceptance checks **24–26** + Playwright E2E.
+- **M5 Recovery** (2026-12-07): Versioned full JSON export (`/api/export`), full invariant validation + automatic pre-restore safety backup + atomic replace-restore (`/api/restore` + `/settings` typed-confirmation UI), migration upgrade test, and acceptance checks **14 & 27** + Playwright E2E. 135 Vitest tests + 6 Playwright E2E specs green.
 
 ### Immediate next deliverable
 
-Execute milestone **M4 (Scheduled transactions & Chinese working-day calendar)** from `IMPLEMENTATION_PLAN.md`: pure recurrence & working-day shifting domain module, bundled Chinese holiday/makeup-workday calendar + editor UI, schedule templates, Needs-approval queue (approve / edit & approve / skip), greyed upcoming items in the register, and acceptance checks **24–26**. Before M6, confirm authentication method (plan recommends single-user password + session), backup destination/schedule/retention (plan recommends Azure Blob, nightly, 14 daily + 8 weekly), VM size, domain, and the browser test matrix.
+Execute milestone **M6 (Production readiness)** from `IMPLEMENTATION_PLAN.md`: single-user password auth (argon2id + session cookie + login rate-limit + `scripts/reset-password.ts`), `scripts/backup.ts` (`db.backup()` + gzip + optional Azure Blob upload) + scripted restore drill, 50k-row performance benchmark (< 300ms p95), Caddyfile/systemd + `RUNBOOK.md`, and Azure VM deployment. Confirm before deploying: backup destination/retention (plan recommends Azure Blob, nightly, 14 daily + 8 weekly), domain name, VM size, and browser test matrix.
 
 ## 10. Suggested Prompt for the New Repository
 

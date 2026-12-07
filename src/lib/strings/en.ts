@@ -296,7 +296,19 @@ export const en = {
 		dayNamePlaceholder: 'e.g. National Day, Spring Festival',
 		addDayButton: 'Save date',
 		overrideDaysTitle: 'Configured dates',
-		noDays: 'No holiday or makeup-workday overrides configured yet.'
+		noDays: 'No holiday or makeup-workday overrides configured yet.',
+		backupTitle: 'Backup & Restore',
+		backupDescription:
+			'Export a complete versioned JSON backup (accounts, transactions, split lines, tags, payees, categories, schedules, calendar, and reconciliation history).',
+		exportButton: 'Download full backup (JSON)',
+		restoreTitle: 'Restore from backup',
+		restoreWarning:
+			'Restoring replaces the entire current dataset. A safety backup of your current data is automatically saved on the server before replacement.',
+		restoreFileLabel: 'Backup JSON file',
+		restoreConfirmLabel: 'Type RESTORE to confirm',
+		restoreConfirmWord: 'RESTORE',
+		restoreButton: 'Validate & restore backup',
+		restoredNotice: 'Backup restored successfully.'
 	}
 };
 

@@ -293,6 +293,18 @@ export const zh: Strings = {
 		dayNamePlaceholder: '例如：国庆节、春节调休',
 		addDayButton: '保存日期',
 		overrideDaysTitle: '已配置的特殊日期',
-		noDays: '暂无已配置的节假日或调休日期。'
+		noDays: '暂无已配置的节假日或调休日期。',
+		backupTitle: '数据备份与恢复',
+		backupDescription:
+			'导出完整版本化 JSON 备份（包含账户、交易、拆分明细、标签、收付款方、分类、计划交易、日历和对账记录）。',
+		exportButton: '下载完整备份 (JSON)',
+		restoreTitle: '从备份恢复',
+		restoreWarning:
+			'恢复操作将完整替换当前数据。替换前系统会自动在服务端保存一份当前数据的安全备份。',
+		restoreFileLabel: '选择备份 JSON 文件',
+		restoreConfirmLabel: '输入 RESTORE 以确认替换',
+		restoreConfirmWord: 'RESTORE',
+		restoreButton: '校验并恢复备份',
+		restoredNotice: '备份已成功恢复。'
 	}
 };
