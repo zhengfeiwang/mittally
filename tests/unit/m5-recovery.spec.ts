@@ -354,13 +354,17 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 		populateFixtureA(dbA);
 		const migDir = path.join(dir, 'migrations-test');
 		mkdirSync(migDir, { recursive: true });
-		// Copy 0001_init.sql and add a synthetic 0002 migration
+		// Copy existing migrations and add a synthetic 0099 migration
 		writeFileSync(
 			path.join(migDir, '0001_init.sql'),
 			readFileSync(path.resolve('migrations/0001_init.sql'), 'utf8')
 		);
 		writeFileSync(
-			path.join(migDir, '0002_add_test_setting.sql'),
+			path.join(migDir, '0002_account_unique_by_class_type.sql'),
+			readFileSync(path.resolve('migrations/0002_account_unique_by_class_type.sql'), 'utf8')
+		);
+		writeFileSync(
+			path.join(migDir, '0099_add_test_setting.sql'),
 			`INSERT OR IGNORE INTO settings (key, value) VALUES ('upgrade_verified', 'yes');\n`
 		);
 
@@ -368,7 +372,7 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 		const versions = dbA
 			.prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
 			.all() as { version: number }[];
-		expect(versions.map((v) => v.version)).toEqual([1, 2]);
+		expect(versions.map((v) => v.version)).toEqual([1, 2, 99]);
 		expect(listAccounts(dbA).combinedBalance).toBe(EXPECTED_BALANCES.combined);
 	});
 });

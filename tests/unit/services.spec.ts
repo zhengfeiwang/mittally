@@ -76,13 +76,23 @@ describe('accounts service', () => {
 		expect(listed.includesArchived).toBe(true);
 	});
 
-	it('rejects duplicate names case-insensitively and invalid class/type combinations', () => {
-		createAccount(db, { name: 'Checking', class: 'cash', type: 'debit_card' }, NOW);
+	it('allows same bank name across different class/type, rejects duplicate within same class/type', () => {
+		createAccount(db, { name: 'CMB', class: 'cash', type: 'debit_card' }, NOW);
 
+		// Same name + same class + same type is rejected (case-insensitively)
 		expect(() =>
-			createAccount(db, { name: ' checking ', class: 'cash', type: 'savings' }, NOW)
+			createAccount(db, { name: ' cmb ', class: 'cash', type: 'debit_card' }, NOW)
 		).toThrow(AppError);
 
+		// Same bank name under credit card or savings is allowed
+		expect(() =>
+			createAccount(db, { name: 'CMB', class: 'credit', type: 'credit_card' }, NOW)
+		).not.toThrow();
+		expect(() =>
+			createAccount(db, { name: 'CMB', class: 'cash', type: 'savings' }, NOW)
+		).not.toThrow();
+
+		// Invalid class/type combination still rejected
 		expect(() =>
 			createAccount(db, { name: 'Bad', class: 'cash', type: 'credit_card' }, NOW)
 		).toThrow(AppError);

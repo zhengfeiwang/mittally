@@ -67,15 +67,18 @@ describe('migration runner', () => {
 		);
 		expect(settings.get('currency_code')).toBe('CNY');
 		expect(settings.get('minor_unit')).toBe('2');
-		expect(db.prepare('SELECT version, name FROM schema_migrations').all()).toEqual([
-			{ version: 1, name: '0001_init.sql' }
+		expect(
+			db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all()
+		).toEqual([
+			{ version: 1, name: '0001_init.sql' },
+			{ version: 2, name: '0002_account_unique_by_class_type.sql' }
 		]);
 	});
 
 	it('is idempotent when run again', () => {
 		insertAccount('Checking', 'acc-1');
 		expect(() => applyMigrations(db)).not.toThrow();
-		expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 1 });
+		expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 2 });
 		expect(db.prepare('SELECT COUNT(*) AS n FROM accounts').get()).toEqual({ n: 1 });
 	});
 
@@ -86,10 +89,13 @@ describe('migration runner', () => {
 });
 
 describe('SQL constraints', () => {
-	it('enforces unique name_normalized on accounts', () => {
-		insertAccount('Checking', 'acc-1');
-		expect(() => insertAccount('checking', 'acc-2')).toThrow(/UNIQUE/);
-		expect(() => insertAccount('Checking', 'acc-2')).toThrow(/UNIQUE/);
+	it('enforces unique (name_normalized, class, type) on accounts while allowing same name across different types', () => {
+		insertAccount('CMB', 'acc-1', 'cash', 'debit_card');
+		// Same name + same class + same type is rejected (case-insensitively)
+		expect(() => insertAccount('cmb', 'acc-2', 'cash', 'debit_card')).toThrow(/UNIQUE/);
+		// Same bank name for a credit card or savings account is allowed
+		expect(() => insertAccount('CMB', 'acc-3', 'credit', 'credit_card')).not.toThrow();
+		expect(() => insertAccount('CMB', 'acc-4', 'cash', 'savings')).not.toThrow();
 	});
 
 	it('enforces valid class/type pairs on accounts', () => {

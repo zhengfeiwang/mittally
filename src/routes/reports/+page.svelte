@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { formatCny, formatSignedCny } from '$lib/format';
+	import { formatAccountLabel, formatCny, formatSignedCny } from '$lib/format';
 	import { getStrings } from '$lib/strings';
 	import type { PageData } from './$types';
 
@@ -183,7 +183,9 @@
 				<select id="r-account" bind:value={fAccountId}>
 					<option value="">{s.common.allAccounts}</option>
 					{#each data.accounts as acc (acc.id)}
-						<option value={acc.id}>{acc.name}</option>
+						<option value={acc.id}>
+							{formatAccountLabel(acc, data.accounts, s.accountTypes)}
+						</option>
 					{/each}
 				</select>
 			</div>

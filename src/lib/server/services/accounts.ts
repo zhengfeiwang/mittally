@@ -131,11 +131,11 @@ export function createAccount(
 	}
 
 	const existing = db
-		.prepare('SELECT id FROM accounts WHERE name_normalized = ?')
-		.get(nameResult.normalized);
+		.prepare('SELECT id FROM accounts WHERE name_normalized = ? AND class = ? AND type = ?')
+		.get(nameResult.normalized, input.class, input.type);
 	if (existing) {
-		throw new AppError('CONFLICT', 'An account with this name already exists', {
-			fieldErrors: { name: 'An account with this name already exists' }
+		throw new AppError('CONFLICT', 'An account with this name and type already exists', {
+			fieldErrors: { name: 'An account with this name and type already exists' }
 		});
 	}
 
@@ -190,11 +190,13 @@ export function renameAccount(
 	}
 
 	const conflict = db
-		.prepare('SELECT id FROM accounts WHERE name_normalized = ? AND id <> ?')
-		.get(nameResult.normalized, id);
+		.prepare(
+			'SELECT id FROM accounts WHERE name_normalized = ? AND class = ? AND type = ? AND id <> ?'
+		)
+		.get(nameResult.normalized, current.class, current.type, id);
 	if (conflict) {
-		throw new AppError('CONFLICT', 'Another account already uses this name', {
-			fieldErrors: { name: 'Another account already uses this name' }
+		throw new AppError('CONFLICT', 'Another account of the same type already uses this name', {
+			fieldErrors: { name: 'Another account of the same type already uses this name' }
 		});
 	}
 

@@ -297,8 +297,8 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
 		'account ID'
 	);
 	assertUnique(
-		data.accounts.map((a) => a.name_normalized),
-		'account name'
+		data.accounts.map((a) => `${a.name_normalized}|${a.class}|${a.type}`),
+		'account name/type'
 	);
 	for (const a of data.accounts) {
 		if (!ACCOUNT_TYPES_BY_CLASS[a.class].includes(a.type)) {

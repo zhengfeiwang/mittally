@@ -31,13 +31,23 @@ export function applyMigrations(
 		const version = Number(MIGRATION_FILE.exec(file)![1]);
 		if (applied.has(version)) continue;
 		const sql = readFileSync(path.join(migrationsDir, file), 'utf8');
-		db.transaction(() => {
-			db.exec(sql);
-			db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(
-				version,
-				file,
-				new Date().toISOString()
-			);
-		})();
+		const fkWasOn = db.pragma('foreign_keys', { simple: true }) === 1;
+		if (fkWasOn) db.pragma('foreign_keys = OFF');
+		try {
+			db.transaction(() => {
+				db.exec(sql);
+				db.prepare(
+					'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)'
+				).run(version, file, new Date().toISOString());
+			})();
+		} finally {
+			if (fkWasOn) db.pragma('foreign_keys = ON');
+		}
+		if (fkWasOn) {
+			const violations = db.pragma('foreign_key_check') as unknown[];
+			if (violations.length > 0) {
+				throw new Error(`Migration ${file} left foreign key violations`);
+			}
+		}
 	}
 }

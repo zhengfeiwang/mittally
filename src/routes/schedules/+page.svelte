@@ -2,7 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
-	import { fenToDecimalString, formatCny, formatSignedCny } from '$lib/format';
+	import { fenToDecimalString, formatAccountLabel, formatCny, formatSignedCny } from '$lib/format';
 	import { getStrings } from '$lib/strings';
 	import type {
 		MoneyDirection,
@@ -359,7 +359,9 @@
 					</label>
 					<select id="sch-account" bind:value={accountId}>
 						{#each data.accounts as acc (acc.id)}
-							<option value={acc.id}>{acc.name}</option>
+							<option value={acc.id}>
+								{formatAccountLabel(acc, data.accounts, s.accountTypes)}
+							</option>
 						{/each}
 					</select>
 				</div>

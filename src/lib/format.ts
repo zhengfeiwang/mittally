@@ -1,4 +1,4 @@
-import type { AccountClass } from './types.ts';
+import type { AccountClass, AccountType } from './types.ts';
 import { en } from './strings/en.ts';
 
 const MONEY_PATTERN = /^([+-]?)(\d+)(?:\.(\d{1,2}))?$/;
@@ -38,6 +38,9 @@ export function formatSignedCny(fen: number): string {
 /**
  * Formats an account balance. Negative credit-class balances display as "Owed ¥X" / "待还 ¥X" (ACC-03).
  */
+/**
+ * Formats an account balance. Negative credit-class balances display as "Owed ¥X" / "待还 ¥X" (ACC-03).
+ */
 export function formatAccountBalance(
 	fen: number,
 	accountClass: AccountClass,
@@ -47,4 +50,24 @@ export function formatAccountBalance(
 		return `${owedPrefix} ${formatCny(Math.abs(fen))}`;
 	}
 	return formatCny(fen);
+}
+
+/**
+ * Formats an account display label for dropdowns/selectors.
+ * When multiple accounts share the same normalized name (e.g. same bank's debit and credit cards),
+ * appends the localized account type to disambiguate: "招商银行 (借记卡)" vs "招商银行 (信用卡)".
+ */
+export function formatAccountLabel(
+	account: { name: string; type: AccountType },
+	allAccounts: { name: string }[],
+	typeLabels: Record<AccountType, string>
+): string {
+	const norm = account.name.trim().normalize('NFC').toLowerCase();
+	const duplicates = allAccounts.filter(
+		(a) => a.name.trim().normalize('NFC').toLowerCase() === norm
+	);
+	if (duplicates.length > 1) {
+		return `${account.name} (${typeLabels[account.type]})`;
+	}
+	return account.name;
 }

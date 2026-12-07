@@ -161,7 +161,7 @@ Edit mistakes, rename a tag, archive an unused account, export the dataset, and 
 
 ### 5.1 Accounts
 
-- **ACC-01:** Create and rename accounts. Require a nonempty name; prevent case-insensitive duplicate names after trimming.
+- **ACC-01:** Create and rename accounts. Require a nonempty name; prevent case-insensitive duplicate names (after trimming) within the same `(class, type)` so a bank's debit card and credit card can share the bank name, while selectors disambiguate matching names with their account type.
 - **ACC-02 (v2):** Every account has a **class** and a descriptive **type**:
   - **Cash** ("direct envelope" — real money you hold): Wallet, Debit Card, Savings, Digital Wallet (Alipay, WeChat Pay), Other.
   - **Credit** ("deferred payment pool" — spend now, pay later, refunds may return): Credit Card, Other. Pay-later products such as Huabei can use Credit/Other later.

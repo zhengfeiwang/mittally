@@ -2,7 +2,13 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
-	import { fenToDecimalString, formatCny, formatSignedCny, parseFenInput } from '$lib/format';
+	import {
+		fenToDecimalString,
+		formatAccountLabel,
+		formatCny,
+		formatSignedCny,
+		parseFenInput
+	} from '$lib/format';
 	import { getStrings } from '$lib/strings';
 	import type {
 		ClearedState,
@@ -771,7 +777,9 @@
 							aria-invalid={fieldErrors.fromAccountId ? 'true' : undefined}
 						>
 							{#each activeAccounts as acc (acc.id)}
-								<option value={acc.id}>{acc.name}</option>
+								<option value={acc.id}>
+									{formatAccountLabel(acc, data.accounts, s.accountTypes)}
+								</option>
 							{/each}
 						</select>
 						{#if fieldErrors.fromAccountId}
@@ -787,7 +795,9 @@
 							aria-invalid={fieldErrors.toAccountId ? 'true' : undefined}
 						>
 							{#each activeAccounts as acc (acc.id)}
-								<option value={acc.id}>{acc.name}</option>
+								<option value={acc.id}>
+									{formatAccountLabel(acc, data.accounts, s.accountTypes)}
+								</option>
 							{/each}
 						</select>
 						{#if fieldErrors.toAccountId}
@@ -840,14 +850,18 @@
 							{#if cashAccounts.length > 0}
 								<optgroup label={s.accountClasses.cash}>
 									{#each cashAccounts as acc (acc.id)}
-										<option value={acc.id}>{acc.name}</option>
+										<option value={acc.id}>
+											{formatAccountLabel(acc, data.accounts, s.accountTypes)}
+										</option>
 									{/each}
 								</optgroup>
 							{/if}
 							{#if creditAccounts.length > 0}
 								<optgroup label={s.accountClasses.credit}>
 									{#each creditAccounts as acc (acc.id)}
-										<option value={acc.id}>{acc.name}</option>
+										<option value={acc.id}>
+											{formatAccountLabel(acc, data.accounts, s.accountTypes)}
+										</option>
 									{/each}
 								</optgroup>
 							{/if}
@@ -1167,7 +1181,9 @@
 				<select id="f-account" bind:value={fAccountId}>
 					<option value="">{s.common.allAccounts}</option>
 					{#each data.accounts as acc (acc.id)}
-						<option value={acc.id}>{acc.name}</option>
+						<option value={acc.id}>
+							{formatAccountLabel(acc, data.accounts, s.accountTypes)}
+						</option>
 					{/each}
 				</select>
 			</div>
