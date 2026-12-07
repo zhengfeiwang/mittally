@@ -175,6 +175,9 @@
 			{#if data.account.archived}
 				<span class="badge">{s.common.archived}</span>
 			{/if}
+			<span class="muted" style="font-size: 0.82rem;">
+				{s.accounts.openingDateLabel}: {data.account.openingDate ?? data.account.createdDate}
+			</span>
 		</div>
 		{#if data.account.notes}
 			<p class="muted" style="margin: 0.25rem 0 0;">{data.account.notes}</p>

@@ -42,9 +42,14 @@ interface AccountRow {
 	cleared_balance: number;
 	opening_date: string | null;
 	opening_balance: number;
+	created_at: string;
 }
 
 function toSummary(row: AccountRow): AccountSummary {
+	const createdAtDate = new Date(row.created_at);
+	const createdDate = Number.isNaN(createdAtDate.getTime())
+		? row.created_at.slice(0, 10)
+		: todayShanghai(createdAtDate);
 	return {
 		id: row.id,
 		name: row.name,
@@ -55,7 +60,8 @@ function toSummary(row: AccountRow): AccountSummary {
 		balance: row.balance,
 		clearedBalance: row.cleared_balance,
 		openingDate: row.opening_date,
-		openingBalance: row.opening_balance
+		openingBalance: row.opening_balance,
+		createdDate
 	};
 }
 
@@ -67,6 +73,7 @@ const SELECT_ACCOUNT_SUMMARIES = `
 		a.type,
 		a.notes,
 		a.archived,
+		a.created_at,
 		COALESCE(SUM(t.amount), 0) AS balance,
 		COALESCE(SUM(CASE WHEN t.cleared IN ('cleared', 'reconciled') THEN t.amount ELSE 0 END), 0) AS cleared_balance,
 		MAX(CASE WHEN t.kind = 'opening_balance' THEN t.date END) AS opening_date,

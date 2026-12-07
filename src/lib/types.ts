@@ -32,6 +32,7 @@ export interface AccountSummary {
 	clearedBalance: number;
 	openingDate: string | null;
 	openingBalance: number;
+	createdDate: string;
 }
 
 export interface AccountsResponse {

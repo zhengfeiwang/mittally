@@ -543,7 +543,6 @@
 							<tr>
 								<th>{s.accounts.nameLabel}</th>
 								<th>{s.accounts.typeLabel}</th>
-								<th>{s.accounts.openingDateLabel}</th>
 								<th class="num">{s.reconcile.clearedBalance}</th>
 								<th class="num">{s.common.balance}</th>
 								<th>{s.common.actions}</th>
@@ -623,7 +622,6 @@
 										{/if}
 									</td>
 									<td>{s.accountTypes[acc.type]}</td>
-									<td class="num">{acc.openingDate ?? s.common.none}</td>
 									<td class="num">
 										{formatAccountBalance(acc.clearedBalance, acc.class, s.common.owedPrefix)}
 									</td>
