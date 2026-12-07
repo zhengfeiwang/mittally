@@ -14,6 +14,7 @@ const accountRowSchema = z.object({
 	name_normalized: z.string().min(1),
 	class: z.enum(['cash', 'credit']),
 	type: z.enum(['wallet', 'debit_card', 'savings', 'digital_wallet', 'credit_card', 'other']),
+	notes: z.string().nullable().optional().default(null),
 	archived: z.number().int().min(0).max(1),
 	created_at: z.string().min(1),
 	updated_at: z.string().min(1)
@@ -649,8 +650,8 @@ export function restoreDataset(
 		}
 
 		const insAccount = db.prepare(
-			`INSERT INTO accounts (id, name, name_normalized, class, type, archived, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+			`INSERT INTO accounts (id, name, name_normalized, class, type, notes, archived, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 		);
 		for (const a of data.accounts) {
 			insAccount.run(
@@ -659,6 +660,7 @@ export function restoreDataset(
 				a.name_normalized,
 				a.class,
 				a.type,
+				a.notes ?? null,
 				a.archived,
 				a.created_at,
 				a.updated_at

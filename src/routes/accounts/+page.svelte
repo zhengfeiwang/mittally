@@ -30,6 +30,7 @@
 	let name = $state('');
 	let accountClass = $state<AccountClass>('cash');
 	let accountType = $state<AccountType>('debit_card');
+	let notes = $state('');
 	let openingDate = $state('');
 	let openingBalance = $state('0.00');
 
@@ -40,6 +41,7 @@
 
 	let renamingId = $state<string | null>(null);
 	let renameValue = $state('');
+	let editNotesValue = $state('');
 
 	let editingOpeningId = $state<string | null>(null);
 	let editOpeningDate = $state('');
@@ -89,12 +91,14 @@
 					name,
 					class: accountClass,
 					type: accountType,
+					notes,
 					openingDate,
 					openingBalance
 				}
 			});
 
 			name = '';
+			notes = '';
 			openingBalance = '0.00';
 			notice = s.accounts.createdNotice;
 			await invalidateAll();
@@ -115,7 +119,10 @@
 		formError = null;
 		notice = null;
 		try {
-			await apiRequest(`/api/accounts/${id}`, { method: 'PATCH', body: { name: renameValue } });
+			await apiRequest(`/api/accounts/${id}`, {
+				method: 'PATCH',
+				body: { name: renameValue, notes: editNotesValue }
+			});
 			renamingId = null;
 			await invalidateAll();
 		} catch (err) {
@@ -372,6 +379,16 @@
 					<p class="field-error">{fieldErrors.openingBalance}</p>
 				{/if}
 			</div>
+
+			<div class="field field-full">
+				<label for="acc-notes">{s.common.notes}</label>
+				<input
+					id="acc-notes"
+					type="text"
+					placeholder={s.accounts.notesPlaceholder}
+					bind:value={notes}
+				/>
+			</div>
 		</div>
 
 		<div class="actions">
@@ -529,28 +546,41 @@
 								<tr>
 									<td>
 										{#if renamingId === acc.id}
-											<div class="tag-input-row">
+											<div style="display: flex; flex-direction: column; gap: 0.4rem;">
 												<input type="text" aria-label="New account name" bind:value={renameValue} />
-												<button
-													type="button"
-													class="btn btn-primary btn-sm"
-													disabled={saving}
-													onclick={() => commitRename(acc.id)}
-												>
-													{s.common.save}
-												</button>
-												<button
-													type="button"
-													class="btn btn-sm"
-													onclick={() => (renamingId = null)}
-												>
-													{s.common.cancel}
-												</button>
+												<input
+													type="text"
+													aria-label={s.common.notes}
+													placeholder={s.accounts.notesPlaceholder}
+													bind:value={editNotesValue}
+												/>
+												<div class="tag-row">
+													<button
+														type="button"
+														class="btn btn-primary btn-sm"
+														disabled={saving}
+														onclick={() => commitRename(acc.id)}
+													>
+														{s.common.save}
+													</button>
+													<button
+														type="button"
+														class="btn btn-sm"
+														onclick={() => (renamingId = null)}
+													>
+														{s.common.cancel}
+													</button>
+												</div>
 											</div>
 										{:else}
-											{acc.name}
-											{#if acc.archived}
-												<span class="badge">{s.common.archived}</span>
+											<div>
+												{acc.name}
+												{#if acc.archived}
+													<span class="badge">{s.common.archived}</span>
+												{/if}
+											</div>
+											{#if acc.notes}
+												<div class="muted">{acc.notes}</div>
 											{/if}
 										{/if}
 
@@ -610,10 +640,11 @@
 												onclick={() => {
 													renamingId = acc.id;
 													renameValue = acc.name;
+													editNotesValue = acc.notes ?? '';
 													editingOpeningId = null;
 												}}
 											>
-												{s.common.rename}
+												{s.common.edit}
 											</button>
 											{#if !acc.archived}
 												<button

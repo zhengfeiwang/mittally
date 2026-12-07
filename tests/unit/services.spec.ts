@@ -4,7 +4,7 @@ import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '$lib/server/db/connection';
-import { createAccount, listAccounts } from '$lib/server/services/accounts';
+import { createAccount, listAccounts, updateAccount } from '$lib/server/services/accounts';
 import { AppError } from '$lib/server/services/errors';
 import { findOrCreateTag, listTags } from '$lib/server/services/tags';
 import {
@@ -36,6 +36,7 @@ describe('accounts service', () => {
 				name: 'Debit Card',
 				class: 'cash',
 				type: 'debit_card',
+				notes: 'Last 4: 8888',
 				openingDate: '2026-09-01',
 				openingBalance: '1000.00'
 			},
@@ -66,6 +67,9 @@ describe('accounts service', () => {
 		expect(checking.balance).toBe(100_000);
 		expect(checking.clearedBalance).toBe(100_000);
 		expect(checking.openingDate).toBe('2026-09-01');
+		expect(checking.notes).toBe('Last 4: 8888');
+		const updatedNotes = updateAccount(db, checking.id, { notes: 'Updated note' }, NOW);
+		expect(updatedNotes.notes).toBe('Updated note');
 		expect(visa.balance).toBe(-25_050);
 		expect(emptyWallet.balance).toBe(0);
 		expect(emptyWallet.openingDate).toBeNull();

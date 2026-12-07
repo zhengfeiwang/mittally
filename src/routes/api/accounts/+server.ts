@@ -9,6 +9,7 @@ const createAccountSchema = z.object({
 	name: z.string(),
 	class: z.enum(['cash', 'credit']),
 	type: z.enum(['wallet', 'debit_card', 'savings', 'digital_wallet', 'credit_card', 'other']),
+	notes: z.string().nullable().optional(),
 	openingDate: z.string().optional(),
 	openingBalance: z.string().optional()
 });

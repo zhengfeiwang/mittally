@@ -26,6 +26,7 @@ export interface AccountSummary {
 	name: string;
 	class: AccountClass;
 	type: AccountType;
+	notes: string | null;
 	archived: boolean;
 	balance: number;
 	clearedBalance: number;

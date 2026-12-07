@@ -16,8 +16,14 @@ export interface CreateAccountInput {
 	name: string;
 	class: AccountClass;
 	type: AccountType;
+	notes?: string | null;
 	openingDate?: string;
 	openingBalance?: string;
+}
+
+export interface UpdateAccountInput {
+	name?: string;
+	notes?: string | null;
 }
 
 export interface UpdateOpeningBalanceInput {
@@ -30,6 +36,7 @@ interface AccountRow {
 	name: string;
 	class: AccountClass;
 	type: AccountType;
+	notes: string | null;
 	archived: number;
 	balance: number;
 	cleared_balance: number;
@@ -43,6 +50,7 @@ function toSummary(row: AccountRow): AccountSummary {
 		name: row.name,
 		class: row.class,
 		type: row.type,
+		notes: row.notes,
 		archived: row.archived === 1,
 		balance: row.balance,
 		clearedBalance: row.cleared_balance,
@@ -57,6 +65,7 @@ const SELECT_ACCOUNT_SUMMARIES = `
 		a.name,
 		a.class,
 		a.type,
+		a.notes,
 		a.archived,
 		COALESCE(SUM(t.amount), 0) AS balance,
 		COALESCE(SUM(CASE WHEN t.cleared IN ('cleared', 'reconciled') THEN t.amount ELSE 0 END), 0) AS cleared_balance,
@@ -141,17 +150,19 @@ export function createAccount(
 
 	const accountId = randomUUID();
 	const timestamp = now.toISOString();
+	const notes = input.notes?.trim() ? input.notes.trim() : null;
 
 	db.transaction(() => {
 		db.prepare(
-			`INSERT INTO accounts (id, name, name_normalized, class, type, archived, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, 0, ?, ?)`
+			`INSERT INTO accounts (id, name, name_normalized, class, type, notes, archived, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
 		).run(
 			accountId,
 			nameResult.display,
 			nameResult.normalized,
 			input.class,
 			input.type,
+			notes,
 			timestamp,
 			timestamp
 		);
@@ -175,39 +186,56 @@ export function createAccount(
 	return getAccount(db, accountId)!;
 }
 
+export function updateAccount(
+	db: Database.Database,
+	id: string,
+	input: UpdateAccountInput,
+	now: Date = new Date()
+): AccountSummary {
+	const current = getAccount(db, id);
+	if (!current) throw new AppError('NOT_FOUND', 'Account not found');
+
+	let nextName = current.name;
+	let nextNormalized = current.name.trim().normalize('NFC').toLowerCase();
+
+	if (input.name !== undefined) {
+		const nameResult = validateEntityName(input.name ?? '', 'Account name');
+		if (!nameResult.ok) {
+			throw new AppError('VALIDATION', nameResult.error, {
+				fieldErrors: { name: nameResult.error }
+			});
+		}
+		const conflict = db
+			.prepare(
+				'SELECT id FROM accounts WHERE name_normalized = ? AND class = ? AND type = ? AND id <> ?'
+			)
+			.get(nameResult.normalized, current.class, current.type, id);
+		if (conflict) {
+			throw new AppError('CONFLICT', 'Another account of the same type already uses this name', {
+				fieldErrors: { name: 'Another account of the same type already uses this name' }
+			});
+		}
+		nextName = nameResult.display;
+		nextNormalized = nameResult.normalized;
+	}
+
+	const nextNotes =
+		input.notes !== undefined ? (input.notes?.trim() ? input.notes.trim() : null) : current.notes;
+
+	db.prepare(
+		'UPDATE accounts SET name = ?, name_normalized = ?, notes = ?, updated_at = ? WHERE id = ?'
+	).run(nextName, nextNormalized, nextNotes, now.toISOString(), id);
+
+	return getAccount(db, id)!;
+}
+
 export function renameAccount(
 	db: Database.Database,
 	id: string,
 	rawName: string,
 	now: Date = new Date()
 ): AccountSummary {
-	const current = getAccount(db, id);
-	if (!current) throw new AppError('NOT_FOUND', 'Account not found');
-
-	const nameResult = validateEntityName(rawName ?? '', 'Account name');
-	if (!nameResult.ok) {
-		throw new AppError('VALIDATION', nameResult.error, { fieldErrors: { name: nameResult.error } });
-	}
-
-	const conflict = db
-		.prepare(
-			'SELECT id FROM accounts WHERE name_normalized = ? AND class = ? AND type = ? AND id <> ?'
-		)
-		.get(nameResult.normalized, current.class, current.type, id);
-	if (conflict) {
-		throw new AppError('CONFLICT', 'Another account of the same type already uses this name', {
-			fieldErrors: { name: 'Another account of the same type already uses this name' }
-		});
-	}
-
-	db.prepare('UPDATE accounts SET name = ?, name_normalized = ?, updated_at = ? WHERE id = ?').run(
-		nameResult.display,
-		nameResult.normalized,
-		now.toISOString(),
-		id
-	);
-
-	return getAccount(db, id)!;
+	return updateAccount(db, id, { name: rawName }, now);
 }
 
 export function archiveAccount(

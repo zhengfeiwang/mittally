@@ -71,14 +71,15 @@ describe('migration runner', () => {
 			db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all()
 		).toEqual([
 			{ version: 1, name: '0001_init.sql' },
-			{ version: 2, name: '0002_account_unique_by_class_type.sql' }
+			{ version: 2, name: '0002_account_unique_by_class_type.sql' },
+			{ version: 3, name: '0003_account_notes.sql' }
 		]);
 	});
 
 	it('is idempotent when run again', () => {
 		insertAccount('Checking', 'acc-1');
 		expect(() => applyMigrations(db)).not.toThrow();
-		expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 2 });
+		expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 3 });
 		expect(db.prepare('SELECT COUNT(*) AS n FROM accounts').get()).toEqual({ n: 1 });
 	});
 

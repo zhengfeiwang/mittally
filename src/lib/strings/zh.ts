@@ -98,6 +98,7 @@ export const zh: Strings = {
 		createTitle: '新建账户',
 		nameLabel: '账户名称',
 		namePlaceholder: '例如：招商借记卡、支付宝、信用卡',
+		notesPlaceholder: '可选备注（例如：尾号 1234、账单日每月 5 号）',
 		classLabel: '账户大类',
 		typeLabel: '账户类型',
 		openingDateLabel: '期初日期',

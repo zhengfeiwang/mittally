@@ -98,6 +98,7 @@ export const en = {
 		createTitle: 'Add account',
 		nameLabel: 'Account name',
 		namePlaceholder: 'e.g. Debit Card, Alipay, Visa',
+		notesPlaceholder: 'Optional notes (e.g. last 4 digits, statement day)',
 		classLabel: 'Account class',
 		typeLabel: 'Account type',
 		openingDateLabel: 'Opening date',
