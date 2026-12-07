@@ -981,3 +981,70 @@ button.status-pill:hover:not(:disabled) {
 	font-size: 0.85rem;
 	color: var(--text-muted);
 }
+
+/* ---------- Inline Transaction Editor Row ---------- */
+
+tr.inline-edit-row,
+tr.inline-edit-row:hover {
+	background: #f8fafc;
+}
+
+.inline-edit-panel {
+	background: var(--surface);
+	border: 1px solid rgba(79, 70, 229, 0.25);
+	border-radius: var(--radius-md);
+	padding: 1rem 1.1rem;
+	box-shadow: var(--shadow-sm);
+}
+
+/* ---------- Custom Row Right-Click Context Menu ---------- */
+
+.context-menu {
+	position: fixed;
+	z-index: 60;
+	min-width: 190px;
+	background: var(--surface);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-md);
+	box-shadow: var(--shadow-md);
+	padding: 0.35rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+}
+
+.context-menu-item {
+	width: 100%;
+	text-align: left;
+	border: none;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	font-size: 0.875rem;
+	font-weight: 500;
+	padding: 0.45rem 0.65rem;
+	border-radius: 7px;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	transition: background 0.08s ease;
+}
+
+.context-menu-item:hover:not(:disabled) {
+	background: var(--surface-muted);
+}
+
+.context-menu-item.danger {
+	color: var(--negative);
+}
+
+.context-menu-item.danger:hover:not(:disabled) {
+	background: var(--negative-soft);
+}
+
+.context-menu-divider {
+	height: 1px;
+	background: var(--border);
+	margin: 0.25rem 0.35rem;
+}

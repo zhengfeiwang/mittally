@@ -174,6 +174,9 @@ export const zh: Strings = {
 		clearedCol: '状态',
 		clearedColTitle: '对账确认状态',
 		markClearedLabel: '直接标为已确认',
+		contextMarkCleared: '标为已确认 (C)',
+		contextMarkUncleared: '标为未确认 (U)',
+		contextViewAccount: '查看所属账户',
 		loadMore: (shown: number, total: number) => `加载更多（已显示 ${shown} / ${total}）`,
 		empty: '暂无匹配的交易记录。'
 	},

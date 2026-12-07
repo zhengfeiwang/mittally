@@ -1,6 +1,9 @@
 import { error } from '@sveltejs/kit';
 import { getDb } from '$lib/server/db/connection';
 import { getAccount, listAccounts } from '$lib/server/services/accounts';
+import { listCategories } from '$lib/server/services/categories';
+import { listPayees } from '$lib/server/services/payees';
+import { listTags } from '$lib/server/services/tags';
 import { listTransactions } from '$lib/server/services/transactions';
 import type { ClearedState } from '$lib/types';
 import type { PageServerLoad } from './$types';
@@ -21,8 +24,11 @@ export const load: PageServerLoad = async ({ params, url }) => {
 			? clrParam
 			: undefined;
 
-	const [{ accounts }, txns] = await Promise.all([
+	const [{ accounts }, allTags, categories, payees, txns] = await Promise.all([
 		listAccounts(db),
+		listTags(db, true),
+		listCategories(db, true),
+		listPayees(db, true),
 		listTransactions(db, {
 			accountId: account.id,
 			dateFrom: dateFrom || undefined,
@@ -36,6 +42,10 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	return {
 		account,
 		accounts,
+		categories,
+		payees,
+		tags: allTags.filter((t) => !t.archived),
+		allTags,
 		transactions: txns.transactions,
 		summary: txns.summary,
 		totalCount: txns.totalCount,

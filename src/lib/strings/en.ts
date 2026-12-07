@@ -174,6 +174,9 @@ export const en = {
 		clearedCol: 'Clr',
 		clearedColTitle: 'Cleared state',
 		markClearedLabel: 'Mark as cleared',
+		contextMarkCleared: 'Mark as cleared (C)',
+		contextMarkUncleared: 'Mark as uncleared (U)',
+		contextViewAccount: 'View account',
 		loadMore: (shown: number, total: number) => `Load more (${shown} of ${total})`,
 		empty: 'No matching transactions.'
 	},

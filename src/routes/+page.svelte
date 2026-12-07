@@ -3,20 +3,15 @@
 	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import Combobox, { type ComboboxOption } from '$lib/components/Combobox.svelte';
-	import {
-		fenToDecimalString,
-		formatAccountLabel,
-		formatCny,
-		formatSignedCny,
-		parseFenInput
-	} from '$lib/format';
+	import RowContextMenu from '$lib/components/RowContextMenu.svelte';
+	import TransactionInlineEditor from '$lib/components/TransactionInlineEditor.svelte';
+	import { formatAccountLabel, formatCny, formatSignedCny, parseFenInput } from '$lib/format';
 	import { getStrings } from '$lib/strings';
 	import type {
 		ClearedState,
 		MoneyDirection,
 		TransactionsResponse,
-		TransactionView,
-		TransferView
+		TransactionView
 	} from '$lib/types';
 	import type { PageData } from './$types';
 
@@ -84,6 +79,8 @@
 	let displayedTransactions = $derived([...data.transactions, ...loadedMoreTransactions]);
 
 	let expandedTxnIds = $state<string[]>([]);
+	let inlineEditTxnId = $state<string | null>(null);
+	let ctxMenu = $state<{ txn: TransactionView; x: number; y: number } | null>(null);
 	let bulkSelectedIds = $state<string[]>([]);
 	let bulkTagId = $state('');
 	let bulkAction = $state<'add' | 'remove'>('add');
@@ -427,73 +424,6 @@
 		splitLines = [];
 		formError = null;
 		fieldErrors = {};
-	}
-
-	function startEditTransaction(txn: TransactionView): void {
-		entryMode = 'transaction';
-		editingTxnId = txn.id;
-		editingTransferId = null;
-		editingVersion = txn.version;
-		accountId = txn.accountId;
-		date = txn.date;
-		direction = txn.amount < 0 ? 'out' : 'in';
-		amount = fenToDecimalString(Math.abs(txn.amount));
-		payee = txn.payeeName ?? '';
-		notes = txn.notes ?? '';
-		formError = null;
-		fieldErrors = {};
-		savedNotice = null;
-
-		if (txn.lines.length > 1) {
-			isSplit = true;
-			splitLines = txn.lines.map((l) => ({
-				key: l.id,
-				direction: l.amount < 0 ? 'out' : 'in',
-				amount: fenToDecimalString(Math.abs(l.amount)),
-				categoryId: l.categoryId ?? '',
-				memo: l.memo ?? '',
-				tagIds: l.tags.map((t) => t.id),
-				newTagNames: [],
-				tagDraft: ''
-			}));
-			categoryId = '';
-			selectedTagIds = [];
-			pendingNewTags = [];
-		} else {
-			isSplit = false;
-			splitLines = [];
-			const line = txn.lines[0];
-			categoryId = line?.categoryId ?? '';
-			userPickedCategory = Boolean(categoryId);
-			selectedTagIds = line ? line.tags.map((t) => t.id) : [];
-			pendingNewTags = [];
-		}
-		window.scrollTo({ top: 0, behavior: 'smooth' });
-	}
-
-	async function startEditTransfer(transferId: string): Promise<void> {
-		formError = null;
-		savedNotice = null;
-		try {
-			const { transfer } = await apiRequest<{ transfer: TransferView }>(
-				`/api/transfers/${transferId}`
-			);
-			entryMode = 'transfer';
-			editingTransferId = transfer.transferId;
-			editingTxnId = null;
-			editingVersion = transfer.version;
-			fromAccountId = transfer.fromAccountId;
-			toAccountId = transfer.toAccountId;
-			date = transfer.date;
-			amount = fenToDecimalString(transfer.amount);
-			notes = transfer.notes ?? '';
-			selectedTagIds = transfer.tags.map((t) => t.id);
-			pendingNewTags = [];
-			tagDraft = '';
-			window.scrollTo({ top: 0, behavior: 'smooth' });
-		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
-		}
 	}
 
 	async function handleSubmit(event: SubmitEvent): Promise<void> {
@@ -1596,7 +1526,12 @@
 						{@const tags = uniqueTags(txn)}
 						{@const isMultiLine = txn.lines.length > 1}
 						{@const isExpanded = expandedTxnIds.includes(txn.id)}
-						<tr>
+						<tr
+							oncontextmenu={(e) => {
+								e.preventDefault();
+								ctxMenu = { txn, x: e.clientX, y: e.clientY };
+							}}
+						>
 							<td>
 								{#if txn.kind === 'ordinary' || txn.kind === 'transfer'}
 									<input
@@ -1687,9 +1622,11 @@
 										<button
 											type="button"
 											class="btn btn-sm"
-											onclick={() => startEditTransaction(txn)}
+											onclick={() => {
+												inlineEditTxnId = inlineEditTxnId === txn.id ? null : txn.id;
+											}}
 										>
-											{s.common.edit}
+											{inlineEditTxnId === txn.id ? s.common.cancel : s.common.edit}
 										</button>
 										<button type="button" class="btn btn-sm" onclick={() => handleDelete(txn)}>
 											{s.common.delete}
@@ -1700,9 +1637,11 @@
 										<button
 											type="button"
 											class="btn btn-sm"
-											onclick={() => startEditTransfer(txn.transferId!)}
+											onclick={() => {
+												inlineEditTxnId = inlineEditTxnId === txn.id ? null : txn.id;
+											}}
 										>
-											{s.common.edit}
+											{inlineEditTxnId === txn.id ? s.common.cancel : s.common.edit}
 										</button>
 										<button type="button" class="btn btn-sm" onclick={() => handleDelete(txn)}>
 											{s.common.delete}
@@ -1711,6 +1650,30 @@
 								{/if}
 							</td>
 						</tr>
+
+						{#if inlineEditTxnId === txn.id}
+							<tr class="inline-edit-row">
+								<td colspan="9">
+									<TransactionInlineEditor
+										{txn}
+										accounts={data.accounts}
+										categories={data.categories}
+										payees={data.payees}
+										tags={data.tags}
+										allTags={data.allTags}
+										locale={data.locale}
+										onSaved={async (msg) => {
+											inlineEditTxnId = null;
+											savedNotice = msg;
+											await invalidateAll();
+										}}
+										onCancel={() => {
+											inlineEditTxnId = null;
+										}}
+									/>
+								</td>
+							</tr>
+						{/if}
 
 						{#if isMultiLine && isExpanded}
 							{#each txn.lines as line (line.id)}
@@ -1754,3 +1717,18 @@
 		{/if}
 	{/if}
 </section>
+
+<RowContextMenu
+	txn={ctxMenu?.txn ?? null}
+	x={ctxMenu?.x ?? 0}
+	y={ctxMenu?.y ?? 0}
+	locale={data.locale}
+	onEdit={(t) => {
+		inlineEditTxnId = t.id;
+	}}
+	onToggleCleared={(t) => toggleCleared(t)}
+	onDelete={(t) => handleDelete(t)}
+	onClose={() => {
+		ctxMenu = null;
+	}}
+/>

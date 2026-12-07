@@ -1,12 +1,76 @@
 <script lang="ts">
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { ApiClientError, apiRequest } from '$lib/api';
+	import RowContextMenu from '$lib/components/RowContextMenu.svelte';
+	import TransactionInlineEditor from '$lib/components/TransactionInlineEditor.svelte';
 	import { formatAccountLabel, formatCny, formatSignedCny } from '$lib/format';
 	import { getStrings } from '$lib/strings';
+	import type { ClearedState, TransactionView } from '$lib/types';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
 	let s = $derived(getStrings(data.locale));
+	let inlineEditTxnId = $state<string | null>(null);
+	let ctxMenu = $state<{ txn: TransactionView; x: number; y: number } | null>(null);
+	let errorMsg = $state<string | null>(null);
+	let noticeMsg = $state<string | null>(null);
+
+	async function toggleCleared(txn: TransactionView): Promise<void> {
+		if (txn.kind === 'opening_balance') return;
+		const next: ClearedState = txn.cleared === 'uncleared' ? 'cleared' : 'uncleared';
+		if (
+			txn.cleared === 'reconciled' &&
+			!confirm('Revert this reconciled entry back to Uncleared?')
+		) {
+			return;
+		}
+		errorMsg = null;
+		try {
+			await apiRequest(`/api/transactions/${txn.id}/cleared`, {
+				method: 'PATCH',
+				body: { cleared: next }
+			});
+			await invalidateAll();
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		}
+	}
+
+	async function handleDelete(txn: TransactionView): Promise<void> {
+		if (txn.kind === 'opening_balance') return;
+		const isTransfer = txn.kind === 'transfer' && Boolean(txn.transferId);
+		const prompt = isTransfer
+			? 'Delete this transfer? Both linked sides will be removed.'
+			: `Delete this ${txn.payeeName ?? 'transaction'} (${formatSignedCny(txn.amount)})?`;
+		if (!confirm(prompt)) return;
+		errorMsg = null;
+		noticeMsg = null;
+		const url = isTransfer ? `/api/transfers/${txn.transferId}` : `/api/transactions/${txn.id}`;
+		try {
+			await apiRequest(url, { method: 'DELETE' });
+			if (inlineEditTxnId === txn.id) inlineEditTxnId = null;
+			noticeMsg = s.register.deletedNotice;
+			await invalidateAll();
+		} catch (err) {
+			if (err instanceof ApiClientError && err.code === 'RECONCILED_CONFIRMATION_REQUIRED') {
+				if (confirm(err.message)) {
+					try {
+						await apiRequest(`${url}?confirmReconciled=true`, { method: 'DELETE' });
+						if (inlineEditTxnId === txn.id) inlineEditTxnId = null;
+						noticeMsg = s.register.deletedNotice;
+						await invalidateAll();
+					} catch (retryErr) {
+						errorMsg =
+							retryErr instanceof ApiClientError ? retryErr.message : s.common.genericError;
+					}
+				}
+			} else {
+				errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+			}
+		}
+	}
 
 	let selectedAccountName = $derived(
 		data.filters.accountId
@@ -39,6 +103,13 @@
 		<span class="badge">{dateScopeLabel}</span>
 	</div>
 </div>
+
+{#if errorMsg}
+	<div class="alert alert-error" role="alert">{errorMsg}</div>
+{/if}
+{#if noticeMsg}
+	<div class="alert alert-success" role="status">{noticeMsg}</div>
+{/if}
 
 <section class="card" aria-label="Filter tag results">
 	<form method="GET" action={`/tags/${data.tag.id}`}>
@@ -117,15 +188,37 @@
 			<table>
 				<thead>
 					<tr>
+						<th style="width: 1%; white-space: nowrap;" title={s.register.clearedColTitle}
+							><span class="muted">{s.register.clearedCol}</span></th
+						>
 						<th>{s.common.date}</th>
 						<th>{s.common.account}</th>
 						<th>{s.common.payee}</th>
 						<th class="num">{s.common.amount}</th>
+						<th>{s.common.actions}</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each data.transactions as txn (txn.id)}
-						<tr>
+						<tr
+							oncontextmenu={(e) => {
+								e.preventDefault();
+								ctxMenu = { txn, x: e.clientX, y: e.clientY };
+							}}
+						>
+							<td>
+								<button
+									type="button"
+									class={`status-pill ${txn.cleared === 'reconciled' ? 'status-r' : txn.cleared === 'cleared' ? 'status-c' : 'status-u'}`}
+									style={`cursor: ${txn.kind === 'opening_balance' ? 'default' : 'pointer'};`}
+									title={s.reconcile.clearedStates[txn.cleared]}
+									aria-label={`${s.reconcile.clearedStates[txn.cleared]} — toggle cleared`}
+									disabled={txn.kind === 'opening_balance'}
+									onclick={() => toggleCleared(txn)}
+								>
+									{txn.cleared === 'reconciled' ? 'R' : txn.cleared === 'cleared' ? 'C' : 'U'}
+								</button>
+							</td>
 							<td class="num">{txn.date}</td>
 							<td>
 								<div>
@@ -154,10 +247,71 @@
 							<td class={`num ${txn.amount > 0 ? 'positive' : txn.amount < 0 ? 'negative' : ''}`}>
 								{formatSignedCny(txn.amount)}
 							</td>
+							<td>
+								{#if txn.kind === 'ordinary' || (txn.kind === 'transfer' && txn.transferId)}
+									<div class="tag-row">
+										<button
+											type="button"
+											class="btn btn-sm"
+											onclick={() => {
+												inlineEditTxnId = inlineEditTxnId === txn.id ? null : txn.id;
+											}}
+										>
+											{inlineEditTxnId === txn.id ? s.common.cancel : s.common.edit}
+										</button>
+										<button type="button" class="btn btn-sm" onclick={() => handleDelete(txn)}>
+											{s.common.delete}
+										</button>
+									</div>
+								{:else if txn.kind !== 'opening_balance'}
+									<button type="button" class="btn btn-sm" onclick={() => handleDelete(txn)}>
+										{s.common.delete}
+									</button>
+								{/if}
+							</td>
 						</tr>
+
+						{#if inlineEditTxnId === txn.id}
+							<tr class="inline-edit-row">
+								<td colspan="6">
+									<TransactionInlineEditor
+										{txn}
+										accounts={data.accounts}
+										categories={data.categories}
+										payees={data.payees}
+										tags={data.tags}
+										allTags={data.allTags}
+										locale={data.locale}
+										onSaved={async (msg) => {
+											inlineEditTxnId = null;
+											noticeMsg = msg;
+											await invalidateAll();
+										}}
+										onCancel={() => {
+											inlineEditTxnId = null;
+										}}
+									/>
+								</td>
+							</tr>
+						{/if}
 					{/each}
 				</tbody>
 			</table>
 		</div>
 	{/if}
 </section>
+
+<RowContextMenu
+	txn={ctxMenu?.txn ?? null}
+	x={ctxMenu?.x ?? 0}
+	y={ctxMenu?.y ?? 0}
+	locale={data.locale}
+	onEdit={(t) => {
+		inlineEditTxnId = t.id;
+	}}
+	onToggleCleared={(t) => toggleCleared(t)}
+	onDelete={(t) => handleDelete(t)}
+	onClose={() => {
+		ctxMenu = null;
+	}}
+/>
