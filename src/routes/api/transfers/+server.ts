@@ -18,7 +18,8 @@ const transferSchema = z.object({
 	amount: z.string(),
 	notes: z.string().optional(),
 	tagIds: z.array(z.string()).optional(),
-	newTagNames: z.array(z.string()).optional()
+	newTagNames: z.array(z.string()).optional(),
+	cleared: z.enum(['uncleared', 'cleared']).optional()
 });
 
 export const POST: RequestHandler = async ({ request }) => {

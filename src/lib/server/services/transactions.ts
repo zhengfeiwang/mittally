@@ -43,6 +43,8 @@ export interface CreateTransactionInput {
 	newTagNames?: string[];
 	/** Split lines (SPL-01..03). When provided, line amounts must sum to the transaction total. */
 	lines?: TransactionLineInput[];
+	/** Initial cleared state on creation (defaults to 'uncleared'). */
+	cleared?: 'uncleared' | 'cleared';
 	/** REC-06: Required when editing amount, date, or account of a reconciled entry. */
 	confirmReconciled?: boolean;
 }
@@ -442,14 +444,26 @@ export function createTransaction(
 	const txnId = randomUUID();
 	const timestamp = now.toISOString();
 
+	const initialCleared = input.cleared === 'cleared' ? 'cleared' : 'uncleared';
+
 	db.transaction(() => {
 		const payeeId = input.payee?.trim() ? findOrCreatePayee(db, input.payee, now).payee.id : null;
 
 		db.prepare(
 			`INSERT INTO transactions
 			 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 'ordinary', ?, ?, 'uncleared', NULL, 1, ?, ?)`
-		).run(txnId, input.accountId, date, signedFen, payeeId, notes, timestamp, timestamp);
+			 VALUES (?, ?, ?, ?, 'ordinary', ?, ?, ?, NULL, 1, ?, ?)`
+		).run(
+			txnId,
+			input.accountId,
+			date,
+			signedFen,
+			payeeId,
+			notes,
+			initialCleared,
+			timestamp,
+			timestamp
+		);
 
 		hooks?.afterHeaderWrite?.();
 

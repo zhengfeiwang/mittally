@@ -50,6 +50,7 @@
 	let selectedTagIds = $state<string[]>([]);
 	let pendingNewTags = $state<string[]>([]);
 	let tagDraft = $state('');
+	let markCleared = $state(false);
 
 	// Split lines state
 	interface SplitLineDraft {
@@ -417,6 +418,7 @@
 		selectedTagIds = [];
 		pendingNewTags = [];
 		tagDraft = '';
+		markCleared = false;
 		isSplit = false;
 		splitLines = [];
 		formError = null;
@@ -524,7 +526,7 @@
 					await apiRequest('/api/transfers', {
 						method: 'POST',
 						headers: { 'Idempotency-Key': idempotencyKey },
-						body: payload
+						body: { ...payload, cleared: markCleared ? 'cleared' : 'uncleared' }
 					});
 					resetForm();
 					savedNotice = s.register.transferSavedNotice;
@@ -542,7 +544,8 @@
 						amount,
 						notes,
 						tagIds: selectedTagIds,
-						newTagNames: pendingNewTags
+						newTagNames: pendingNewTags,
+						cleared: markCleared ? 'cleared' : 'uncleared'
 					}
 				});
 				resetForm();
@@ -589,7 +592,7 @@
 					await apiRequest('/api/transactions', {
 						method: 'POST',
 						headers: { 'Idempotency-Key': idempotencyKey },
-						body: payload
+						body: { ...payload, cleared: markCleared ? 'cleared' : 'uncleared' }
 					});
 					resetForm();
 					savedNotice = s.register.savedNotice;
@@ -1304,6 +1307,15 @@
 						{s.register.saveButton}
 					{/if}
 				</button>
+				{#if !editingTxnId && !editingTransferId}
+					<label
+						style="display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; font-size: 0.875rem; color: var(--text-secondary); user-select: none;"
+					>
+						<input type="checkbox" bind:checked={markCleared} />
+						<span class="status-pill status-c">C</span>
+						<span>{s.register.markClearedLabel}</span>
+					</label>
+				{/if}
 				{#if editingTxnId || editingTransferId}
 					<button type="button" class="btn" onclick={resetForm}>{s.common.cancel}</button>
 				{/if}

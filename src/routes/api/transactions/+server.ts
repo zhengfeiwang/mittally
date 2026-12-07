@@ -30,7 +30,8 @@ const createTransactionSchema = z.object({
 	categoryId: z.string().nullable().optional(),
 	tagIds: z.array(z.string()).optional(),
 	newTagNames: z.array(z.string()).optional(),
-	lines: z.array(lineSchema).optional()
+	lines: z.array(lineSchema).optional(),
+	cleared: z.enum(['uncleared', 'cleared']).optional()
 });
 
 export const GET: RequestHandler = ({ url }) => {

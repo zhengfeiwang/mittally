@@ -169,6 +169,7 @@ export const en = {
 		selectCol: 'Sel',
 		clearedCol: 'Clr',
 		clearedColTitle: 'Cleared state',
+		markClearedLabel: 'Mark as cleared',
 		loadMore: (shown: number, total: number) => `Load more (${shown} of ${total})`,
 		empty: 'No matching transactions.'
 	},

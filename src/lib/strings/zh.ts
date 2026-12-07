@@ -169,6 +169,7 @@ export const zh: Strings = {
 		selectCol: '选择',
 		clearedCol: '状态',
 		clearedColTitle: '对账确认状态',
+		markClearedLabel: '直接标为已确认',
 		loadMore: (shown: number, total: number) => `加载更多（已显示 ${shown} / ${total}）`,
 		empty: '暂无匹配的交易记录。'
 	},

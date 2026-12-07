@@ -14,6 +14,7 @@ export interface TransferInput {
 	notes?: string;
 	tagIds?: string[];
 	newTagNames?: string[];
+	cleared?: 'uncleared' | 'cleared';
 	confirmReconciled?: boolean;
 }
 
@@ -192,13 +193,15 @@ export function createTransfer(
 	const toLineId = randomUUID();
 	const ts = now.toISOString();
 
+	const initialCleared = input.cleared === 'cleared' ? 'cleared' : 'uncleared';
+
 	db.transaction(() => {
 		const tags = resolveTransferTags(db, input.tagIds, input.newTagNames, new Set(), now);
 
 		const insertTxn = db.prepare(
 			`INSERT INTO transactions
 			 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 'transfer', NULL, ?, 'uncleared', ?, 1, ?, ?)`
+			 VALUES (?, ?, ?, ?, 'transfer', NULL, ?, ?, ?, 1, ?, ?)`
 		);
 		const insertLine = db.prepare(
 			`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
@@ -206,13 +209,23 @@ export function createTransfer(
 		);
 		const insertTag = db.prepare('INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)');
 
-		insertTxn.run(fromTxnId, input.fromAccountId, date, -fen, notes, transferId, ts, ts);
+		insertTxn.run(
+			fromTxnId,
+			input.fromAccountId,
+			date,
+			-fen,
+			notes,
+			initialCleared,
+			transferId,
+			ts,
+			ts
+		);
 		insertLine.run(fromLineId, fromTxnId, -fen);
 		for (const tagId of tags) insertTag.run(fromLineId, tagId);
 
 		hooks?.afterFirstSideWrite?.();
 
-		insertTxn.run(toTxnId, input.toAccountId, date, fen, notes, transferId, ts, ts);
+		insertTxn.run(toTxnId, input.toAccountId, date, fen, notes, initialCleared, transferId, ts, ts);
 		insertLine.run(toLineId, toTxnId, fen);
 		for (const tagId of tags) insertTag.run(toLineId, tagId);
 	})();
