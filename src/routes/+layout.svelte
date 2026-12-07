@@ -11,15 +11,40 @@
 
 	let s = $derived(getStrings(data.locale));
 
-	let navItems = $derived([
-		{ href: '/' as const, label: s.nav.register, badge: 0 },
-		{ href: '/accounts' as const, label: s.nav.accounts, badge: 0 },
-		{ href: '/tags' as const, label: s.nav.tags, badge: 0 },
-		{ href: '/payees' as const, label: s.nav.payees, badge: 0 },
-		{ href: '/categories' as const, label: s.nav.categories, badge: 0 },
-		{ href: '/reports' as const, label: s.nav.reports, badge: 0 },
-		{ href: '/schedules' as const, label: s.nav.schedules, badge: data.dueScheduleCount },
-		{ href: '/settings' as const, label: s.nav.settings, badge: 0 }
+	type NavIcon =
+		| 'register'
+		| 'accounts'
+		| 'tags'
+		| 'payees'
+		| 'categories'
+		| 'reports'
+		| 'schedules'
+		| 'settings';
+
+	let navItems = $derived<
+		Array<{
+			href:
+				| '/'
+				| '/accounts'
+				| '/tags'
+				| '/payees'
+				| '/categories'
+				| '/reports'
+				| '/schedules'
+				| '/settings';
+			label: string;
+			icon: NavIcon;
+			badge: number;
+		}>
+	>([
+		{ href: '/', label: s.nav.register, icon: 'register', badge: 0 },
+		{ href: '/accounts', label: s.nav.accounts, icon: 'accounts', badge: 0 },
+		{ href: '/tags', label: s.nav.tags, icon: 'tags', badge: 0 },
+		{ href: '/payees', label: s.nav.payees, icon: 'payees', badge: 0 },
+		{ href: '/categories', label: s.nav.categories, icon: 'categories', badge: 0 },
+		{ href: '/reports', label: s.nav.reports, icon: 'reports', badge: 0 },
+		{ href: '/schedules', label: s.nav.schedules, icon: 'schedules', badge: data.dueScheduleCount },
+		{ href: '/settings', label: s.nav.settings, icon: 'settings', badge: 0 }
 	]);
 
 	function isCurrent(href: string): boolean {
@@ -41,37 +66,109 @@
 	<title>{s.app.name}</title>
 </svelte:head>
 
-<header class="site-header">
-	<div class="header-inner">
-		<a class="brand" href={resolve('/')}>
-			<span>{s.app.name}</span>
-			<span class="brand-currency">{s.app.currency}</span>
+<div class="app-shell">
+	<aside class="sidebar">
+		<div class="sidebar-top">
+			<a class="brand" href={resolve('/')}>
+				<span class="brand-mark" aria-hidden="true">¥</span>
+				<span class="brand-text">
+					<span class="brand-name">{s.app.name}</span>
+					<span class="brand-currency">{s.app.currency}</span>
+				</span>
+			</a>
 			{#if data.isDemo}
 				<span class="brand-demo" title={s.app.demoTitle}>{s.app.demoBadge}</span>
 			{/if}
-		</a>
+		</div>
+
 		<nav class="nav-links" aria-label="Main navigation">
 			{#each navItems as item (item.href)}
 				<a href={resolve(item.href)} aria-current={isCurrent(item.href) ? 'page' : undefined}>
-					{item.label}
+					<svg
+						class="nav-icon"
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						{#if item.icon === 'register'}
+							<path d="M4 6h16M4 12h16M4 18h10" />
+						{:else if item.icon === 'accounts'}
+							<rect x="2" y="5" width="20" height="14" rx="2" />
+							<path d="M2 10h20" />
+						{:else if item.icon === 'tags'}
+							<path d="M12 2H2v10l9.29 9.29a1 1 0 0 0 1.41 0l6.59-6.59a1 1 0 0 0 0-1.41L12 2Z" />
+							<circle cx="7" cy="7" r="1.2" fill="currentColor" />
+						{:else if item.icon === 'payees'}
+							<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+							<circle cx="9" cy="7" r="4" />
+							<path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+							<path d="M16 3.13a4 4 0 0 1 0 7.75" />
+						{:else if item.icon === 'categories'}
+							<path
+								d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"
+							/>
+						{:else if item.icon === 'reports'}
+							<path d="M3 3v18h18" />
+							<path d="M7 16v-4" />
+							<path d="M12 16V9" />
+							<path d="M17 16V5" />
+						{:else if item.icon === 'schedules'}
+							<rect x="3" y="4" width="18" height="18" rx="2" />
+							<path d="M16 2v4M8 2v4M3 10h18" />
+						{:else}
+							<circle cx="12" cy="12" r="3" />
+							<path
+								d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+							/>
+						{/if}
+					</svg>
+					<span class="nav-label">{item.label}</span>
 					{#if item.badge > 0}
 						<span class="nav-badge" data-testid="due-badge">{item.badge}</span>
 					{/if}
 				</a>
 			{/each}
+		</nav>
+
+		<div class="sidebar-footer">
 			<button
 				type="button"
-				class="btn btn-sm"
+				class="btn btn-sm locale-btn"
 				aria-label={s.app.languageToggleLabel}
 				data-testid="locale-toggle"
 				onclick={toggleLocale}
 			>
-				{data.locale === 'zh' ? s.app.switchToEn : s.app.switchToZh}
+				<svg
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<circle cx="12" cy="12" r="10" />
+					<path d="M2 12h20" />
+					<path
+						d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
+					/>
+				</svg>
+				<span>{data.locale === 'zh' ? s.app.switchToEn : s.app.switchToZh}</span>
 			</button>
-		</nav>
-	</div>
-</header>
+		</div>
+	</aside>
 
-<main class="page">
-	{@render children()}
-</main>
+	<div class="app-main">
+		<main class="page">
+			{@render children()}
+		</main>
+	</div>
+</div>

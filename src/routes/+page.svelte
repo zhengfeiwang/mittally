@@ -1518,11 +1518,17 @@
 		{/if}
 		<p
 			class="muted"
-			style="margin: 0 0 0.6rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; font-size: 0.82rem;"
+			style="margin: 0 0 0.7rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; font-size: 0.82rem;"
 		>
-			<span><span class="badge">U</span> {s.reconcile.clearedStates.uncleared}</span>
-			<span><span class="badge">C</span> {s.reconcile.clearedStates.cleared}</span>
-			<span><span class="badge">R</span> {s.reconcile.clearedStates.reconciled}</span>
+			<span style="display: inline-flex; align-items: center; gap: 0.35rem;"
+				><span class="status-pill status-u">U</span> {s.reconcile.clearedStates.uncleared}</span
+			>
+			<span style="display: inline-flex; align-items: center; gap: 0.35rem;"
+				><span class="status-pill status-c">C</span> {s.reconcile.clearedStates.cleared}</span
+			>
+			<span style="display: inline-flex; align-items: center; gap: 0.35rem;"
+				><span class="status-pill status-r">R</span> {s.reconcile.clearedStates.reconciled}</span
+			>
 		</p>
 		<div class="table-wrap">
 			<table>
@@ -1588,8 +1594,8 @@
 							<td>
 								<button
 									type="button"
-									class="badge"
-									style={`border: none; cursor: ${txn.kind === 'opening_balance' ? 'default' : 'pointer'};`}
+									class={`status-pill ${txn.cleared === 'reconciled' ? 'status-r' : txn.cleared === 'cleared' ? 'status-c' : 'status-u'}`}
+									style={`cursor: ${txn.kind === 'opening_balance' ? 'default' : 'pointer'};`}
 									title={s.reconcile.clearedStates[txn.cleared]}
 									aria-label={`${s.reconcile.clearedStates[txn.cleared]} — toggle cleared`}
 									disabled={txn.kind === 'opening_balance'}
