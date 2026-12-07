@@ -4,10 +4,10 @@ import { handleApiError, requireCsrfHeader } from '$lib/server/http';
 import { restoreTag } from '$lib/server/services/tags';
 import type { RequestHandler } from './$types';
 
-export const POST: RequestHandler = ({ params, request }) => {
+export const POST: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
-		return json({ tag: restoreTag(getDb(), params.id) });
+		return json({ tag: await restoreTag(await getDb(), params.id) });
 	} catch (err) {
 		return handleApiError(err);
 	}

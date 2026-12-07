@@ -15,7 +15,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = adjustBalanceSchema.parse(await parseJsonBody(request));
-		const result = adjustAccountBalance(getDb(), params.id, body);
+		const result = await adjustAccountBalance(await getDb(), params.id, body);
 		return json(result, { status: result.adjustment ? 201 : 200 });
 	} catch (err) {
 		return handleApiError(err);

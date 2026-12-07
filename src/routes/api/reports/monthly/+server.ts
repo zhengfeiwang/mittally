@@ -4,7 +4,7 @@ import { handleApiError } from '$lib/server/http';
 import { getMonthlyReport } from '$lib/server/services/reports';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = ({ url }) => {
+export const GET: RequestHandler = async ({ url }) => {
 	try {
 		const accountIds = url.searchParams.getAll('accountId').filter(Boolean);
 		const tagIds = url.searchParams.getAll('tagId').filter(Boolean);
@@ -14,7 +14,7 @@ export const GET: RequestHandler = ({ url }) => {
 		const dateTo = url.searchParams.get('dateTo') || undefined;
 
 		return json(
-			getMonthlyReport(getDb(), {
+			await getMonthlyReport(await getDb(), {
 				accountIds: accountIds.length > 0 ? accountIds : undefined,
 				tagIds: !untagged && tagIds.length > 0 ? tagIds : undefined,
 				tagMode,

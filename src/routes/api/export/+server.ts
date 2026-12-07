@@ -4,9 +4,9 @@ import { handleApiError } from '$lib/server/http';
 import { exportDataset } from '$lib/server/services/recovery';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = () => {
+export const GET: RequestHandler = async () => {
 	try {
-		const payload = exportDataset(getDb());
+		const payload = await exportDataset(await getDb());
 		const filename = `mittally-backup-${todayShanghai()}.json`;
 		return new Response(JSON.stringify(payload, null, 2), {
 			status: 200,

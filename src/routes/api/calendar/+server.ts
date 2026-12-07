@@ -4,9 +4,9 @@ import { handleApiError } from '$lib/server/http';
 import { getCalendarState } from '$lib/server/services/calendar';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = () => {
+export const GET: RequestHandler = async () => {
 	try {
-		return json(getCalendarState(getDb()));
+		return json(await getCalendarState(await getDb()));
 	} catch (err) {
 		return handleApiError(err);
 	}

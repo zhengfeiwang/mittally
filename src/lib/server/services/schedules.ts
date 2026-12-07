@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
 import type {
 	MoneyDirection,
 	ScheduleFrequency,
@@ -12,6 +11,7 @@ import type {
 	TransferView,
 	WorkingDayRule
 } from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { isFutureDate, isValidDate, todayShanghai } from '../domain/dates.ts';
 import { formatFen, parseFen } from '../domain/money.ts';
 import {
@@ -139,50 +139,48 @@ function toRecurrenceSpec(row: ScheduleRow): RecurrenceSpec {
 	};
 }
 
-function hydrateSchedules(
-	db: Database.Database,
+async function hydrateSchedules(
+	db: DbClient,
 	rows: ScheduleRow[],
 	calendar: WorkingDayCalendar
-): ScheduleView[] {
+): Promise<ScheduleView[]> {
 	if (rows.length === 0) return [];
 	const ids = rows.map((r) => r.id);
 	const ph = ids.map(() => '?').join(', ');
 
-	const lineRows = db
-		.prepare(
-			`SELECT
-				sl.id,
-				sl.schedule_id,
-				sl.position,
-				sl.amount,
-				sl.category_id,
-				c.name AS category_name,
-				sl.memo
-			 FROM schedule_lines sl
-			 LEFT JOIN categories c ON c.id = sl.category_id
-			 WHERE sl.schedule_id IN (${ph})
-			 ORDER BY sl.position ASC`
-		)
-		.all(...ids) as ScheduleLineRow[];
+	const lineRows = await db.query<ScheduleLineRow>(
+		`SELECT
+			sl.id,
+			sl.schedule_id,
+			sl.position,
+			sl.amount,
+			sl.category_id,
+			c.name AS category_name,
+			sl.memo
+		 FROM schedule_lines sl
+		 LEFT JOIN categories c ON c.id = sl.category_id
+		 WHERE sl.schedule_id IN (${ph})
+		 ORDER BY sl.position ASC`,
+		ids
+	);
 
 	const lineIds = lineRows.map((l) => l.id);
 	const tagsByLine = new Map<string, TagRef[]>();
 	if (lineIds.length > 0) {
 		const lph = lineIds.map(() => '?').join(', ');
-		const tagRows = db
-			.prepare(
-				`SELECT slt.line_id, tg.id AS tag_id, tg.name AS tag_name, tg.archived AS tag_archived
-				 FROM schedule_line_tags slt
-				 JOIN tags tg ON tg.id = slt.tag_id
-				 WHERE slt.line_id IN (${lph})
-				 ORDER BY tg.name_normalized ASC`
-			)
-			.all(...lineIds) as {
+		const tagRows = await db.query<{
 			line_id: string;
 			tag_id: string;
 			tag_name: string;
 			tag_archived: number;
-		}[];
+		}>(
+			`SELECT slt.line_id, tg.id AS tag_id, tg.name AS tag_name, tg.archived AS tag_archived
+			 FROM schedule_line_tags slt
+			 JOIN tags tg ON tg.id = slt.tag_id
+			 WHERE slt.line_id IN (${lph})
+			 ORDER BY tg.name_normalized ASC`,
+			lineIds
+		);
 		for (const tr of tagRows) {
 			const list = tagsByLine.get(tr.line_id) ?? [];
 			list.push({ id: tr.tag_id, name: tr.tag_name, archived: tr.tag_archived === 1 });
@@ -243,18 +241,18 @@ function hydrateSchedules(
 	});
 }
 
-export function listSchedules(db: Database.Database): ScheduleView[] {
-	const calendar = loadWorkingDayCalendar(db);
-	const rows = db
-		.prepare(`${SELECT_SCHEDULES} ORDER BY s.active DESC, s.anchor_date ASC, s.id ASC`)
-		.all() as ScheduleRow[];
+export async function listSchedules(db: DbClient): Promise<ScheduleView[]> {
+	const calendar = await loadWorkingDayCalendar(db);
+	const rows = await db.query<ScheduleRow>(
+		`${SELECT_SCHEDULES} ORDER BY s.active DESC, s.anchor_date ASC, s.id ASC`
+	);
 	return hydrateSchedules(db, rows, calendar);
 }
 
-export function getSchedule(db: Database.Database, id: string): ScheduleView | null {
-	const calendar = loadWorkingDayCalendar(db);
-	const row = db.prepare(`${SELECT_SCHEDULES} WHERE s.id = ?`).get(id) as ScheduleRow | undefined;
-	return row ? hydrateSchedules(db, [row], calendar)[0] : null;
+export async function getSchedule(db: DbClient, id: string): Promise<ScheduleView | null> {
+	const calendar = await loadWorkingDayCalendar(db);
+	const row = await db.queryOne<ScheduleRow>(`${SELECT_SCHEDULES} WHERE s.id = ?`, [id]);
+	return row ? (await hydrateSchedules(db, [row], calendar))[0] : null;
 }
 
 interface PreparedScheduleLine {
@@ -265,10 +263,10 @@ interface PreparedScheduleLine {
 	newTagNames: string[];
 }
 
-function validateScheduleInput(
-	db: Database.Database,
+async function validateScheduleInput(
+	db: DbClient,
 	input: ScheduleInput
-): {
+): Promise<{
 	signedFen: number;
 	interval: number;
 	endDate: string | null;
@@ -276,7 +274,7 @@ function validateScheduleInput(
 	workingDayRule: WorkingDayRule;
 	notes: string | null;
 	lines: PreparedScheduleLine[];
-} {
+}> {
 	const fieldErrors: Record<string, string> = {};
 
 	if (input.kind !== 'ordinary' && input.kind !== 'transfer') {
@@ -332,8 +330,10 @@ function validateScheduleInput(
 		throw new AppError('VALIDATION', 'Please fix the highlighted fields', { fieldErrors });
 	}
 
-	const acc = db.prepare('SELECT id, archived FROM accounts WHERE id = ?').get(input.accountId) as
-		{ id: string; archived: number } | undefined;
+	const acc = await db.queryOne<{ id: string; archived: number }>(
+		'SELECT id, archived FROM accounts WHERE id = ?',
+		[input.accountId]
+	);
 	if (!acc) {
 		throw new AppError('VALIDATION', 'Selected account does not exist', {
 			fieldErrors: { accountId: 'Selected account does not exist' }
@@ -346,9 +346,10 @@ function validateScheduleInput(
 	}
 
 	if (input.kind === 'transfer' && input.toAccountId) {
-		const toAcc = db
-			.prepare('SELECT id, archived FROM accounts WHERE id = ?')
-			.get(input.toAccountId) as { id: string; archived: number } | undefined;
+		const toAcc = await db.queryOne<{ id: string; archived: number }>(
+			'SELECT id, archived FROM accounts WHERE id = ?',
+			[input.toAccountId]
+		);
 		if (!toAcc || toAcc.archived === 1) {
 			throw new AppError('VALIDATION', 'Destination account must exist and be active', {
 				fieldErrors: { toAccountId: 'Destination account is invalid or archived' }
@@ -428,24 +429,22 @@ function validateScheduleInput(
 	};
 }
 
-function writeScheduleLines(
-	db: Database.Database,
+async function writeScheduleLines(
+	db: DbClient,
 	scheduleId: string,
 	lines: PreparedScheduleLine[],
 	now: Date
-): void {
-	const insertLine = db.prepare(
-		`INSERT INTO schedule_lines (id, schedule_id, position, amount, category_id, memo)
-		 VALUES (?, ?, ?, ?, ?, ?)`
-	);
-	const insertTag = db.prepare(
-		'INSERT OR IGNORE INTO schedule_line_tags (line_id, tag_id) VALUES (?, ?)'
-	);
+): Promise<void> {
+	const insertLineSql = `INSERT INTO schedule_lines (id, schedule_id, position, amount, category_id, memo)
+		 VALUES (?, ?, ?, ?, ?, ?)`;
+	const insertTagSql =
+		'INSERT INTO schedule_line_tags (line_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING';
 
-	lines.forEach((line, position) => {
+	for (let position = 0; position < lines.length; position++) {
+		const line = lines[position];
 		const resolvedTags = new Set<string>();
 		for (const tagId of line.tagIds) {
-			const tg = getTag(db, tagId);
+			const tg = await getTag(db, tagId);
 			if (!tg || tg.archived) {
 				throw new AppError('VALIDATION', 'Selected tag is invalid or archived');
 			}
@@ -453,72 +452,80 @@ function writeScheduleLines(
 		}
 		for (const rawName of line.newTagNames) {
 			if (!rawName.trim()) continue;
-			resolvedTags.add(findOrCreateTag(db, rawName, now).tag.id);
+			resolvedTags.add((await findOrCreateTag(db, rawName, now)).tag.id);
 		}
 
 		const lineId = randomUUID();
-		insertLine.run(lineId, scheduleId, position, line.amount, line.categoryId, line.memo);
+		await db.execute(insertLineSql, [
+			lineId,
+			scheduleId,
+			position,
+			line.amount,
+			line.categoryId,
+			line.memo
+		]);
 		for (const tagId of resolvedTags) {
-			insertTag.run(lineId, tagId);
+			await db.execute(insertTagSql, [lineId, tagId]);
 		}
-	});
+	}
 }
 
-export function createSchedule(
-	db: Database.Database,
+export async function createSchedule(
+	db: DbClient,
 	input: ScheduleInput,
 	now: Date = new Date()
-): ScheduleView {
-	const prepared = validateScheduleInput(db, input);
+): Promise<ScheduleView> {
+	const prepared = await validateScheduleInput(db, input);
 	const id = randomUUID();
 	const ts = now.toISOString();
 
-	db.transaction(() => {
+	await db.transaction(async (tx) => {
 		const payeeId =
 			input.kind === 'ordinary' && input.payee?.trim()
-				? findOrCreatePayee(db, input.payee, now).payee.id
+				? (await findOrCreatePayee(tx, input.payee, now)).payee.id
 				: null;
 
-		db.prepare(
+		await tx.execute(
 			`INSERT INTO schedules
 			 (id, kind, account_id, to_account_id, payee_id, amount, notes, frequency, interval,
 			  anchor_date, end_date, end_after_count, working_day_rule, next_occurrence, active, version,
 			  created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`
-		).run(
-			id,
-			input.kind,
-			input.accountId,
-			input.kind === 'transfer' ? input.toAccountId : null,
-			payeeId,
-			prepared.signedFen,
-			prepared.notes,
-			input.frequency,
-			prepared.interval,
-			input.anchorDate,
-			prepared.endDate,
-			prepared.endAfterCount,
-			prepared.workingDayRule,
-			input.active === false ? 0 : 1,
-			ts,
-			ts
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`,
+			[
+				id,
+				input.kind,
+				input.accountId,
+				input.kind === 'transfer' ? input.toAccountId : null,
+				payeeId,
+				prepared.signedFen,
+				prepared.notes,
+				input.frequency,
+				prepared.interval,
+				input.anchorDate,
+				prepared.endDate,
+				prepared.endAfterCount,
+				prepared.workingDayRule,
+				input.active === false ? 0 : 1,
+				ts,
+				ts
+			]
 		);
 
-		writeScheduleLines(db, id, prepared.lines, now);
-	})();
+		await writeScheduleLines(tx, id, prepared.lines, now);
+	});
 
-	return getSchedule(db, id)!;
+	return (await getSchedule(db, id))!;
 }
 
 /** SCH-07: Editing a schedule affects future occurrences only; already-approved entries are unchanged. */
-export function updateSchedule(
-	db: Database.Database,
+export async function updateSchedule(
+	db: DbClient,
 	id: string,
 	input: ScheduleInput,
 	expectedVersion: number,
 	now: Date = new Date()
-): ScheduleView {
-	const current = getSchedule(db, id);
+): Promise<ScheduleView> {
+	const current = await getSchedule(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Schedule not found');
 	if (current.version !== expectedVersion) {
 		throw new AppError(
@@ -528,64 +535,66 @@ export function updateSchedule(
 		);
 	}
 
-	const prepared = validateScheduleInput(db, input);
+	const prepared = await validateScheduleInput(db, input);
 	const ts = now.toISOString();
 
-	db.transaction(() => {
+	await db.transaction(async (tx) => {
 		const payeeId =
 			input.kind === 'ordinary' && input.payee?.trim()
-				? findOrCreatePayee(db, input.payee, now).payee.id
+				? (await findOrCreatePayee(tx, input.payee, now)).payee.id
 				: null;
 
-		db.prepare(
+		await tx.execute(
 			`UPDATE schedules
 			 SET kind = ?, account_id = ?, to_account_id = ?, payee_id = ?, amount = ?, notes = ?,
 			     frequency = ?, interval = ?, anchor_date = ?, end_date = ?, end_after_count = ?,
 			     working_day_rule = ?, active = ?, version = version + 1, updated_at = ?
-			 WHERE id = ?`
-		).run(
-			input.kind,
-			input.accountId,
-			input.kind === 'transfer' ? input.toAccountId : null,
-			payeeId,
-			prepared.signedFen,
-			prepared.notes,
-			input.frequency,
-			prepared.interval,
-			input.anchorDate,
-			prepared.endDate,
-			prepared.endAfterCount,
-			prepared.workingDayRule,
-			input.active === undefined ? (current.active ? 1 : 0) : input.active ? 1 : 0,
-			ts,
-			id
+			 WHERE id = ?`,
+			[
+				input.kind,
+				input.accountId,
+				input.kind === 'transfer' ? input.toAccountId : null,
+				payeeId,
+				prepared.signedFen,
+				prepared.notes,
+				input.frequency,
+				prepared.interval,
+				input.anchorDate,
+				prepared.endDate,
+				prepared.endAfterCount,
+				prepared.workingDayRule,
+				input.active === undefined ? (current.active ? 1 : 0) : input.active ? 1 : 0,
+				ts,
+				id
+			]
 		);
 
-		db.prepare('DELETE FROM schedule_lines WHERE schedule_id = ?').run(id);
-		writeScheduleLines(db, id, prepared.lines, now);
-	})();
+		await tx.execute('DELETE FROM schedule_lines WHERE schedule_id = ?', [id]);
+		await writeScheduleLines(tx, id, prepared.lines, now);
+	});
 
-	return getSchedule(db, id)!;
+	return (await getSchedule(db, id))!;
 }
 
-export function setScheduleActive(
-	db: Database.Database,
+export async function setScheduleActive(
+	db: DbClient,
 	id: string,
 	active: boolean,
 	now: Date = new Date()
-): ScheduleView {
-	const current = getSchedule(db, id);
+): Promise<ScheduleView> {
+	const current = await getSchedule(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Schedule not found');
-	db.prepare(
-		'UPDATE schedules SET active = ?, version = version + 1, updated_at = ? WHERE id = ?'
-	).run(active ? 1 : 0, now.toISOString(), id);
-	return getSchedule(db, id)!;
+	await db.execute(
+		'UPDATE schedules SET active = ?, version = version + 1, updated_at = ? WHERE id = ?',
+		[active ? 1 : 0, now.toISOString(), id]
+	);
+	return (await getSchedule(db, id))!;
 }
 
-export function deleteSchedule(db: Database.Database, id: string): void {
-	const current = getSchedule(db, id);
+export async function deleteSchedule(db: DbClient, id: string): Promise<void> {
+	const current = await getSchedule(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Schedule not found');
-	db.prepare('DELETE FROM schedules WHERE id = ?').run(id);
+	await db.execute('DELETE FROM schedules WHERE id = ?', [id]);
 }
 
 function toScheduleOccurrence(
@@ -618,14 +627,14 @@ function toScheduleOccurrence(
 }
 
 /** SCH-05 & SCH-06: All active occurrences with effectiveDate <= today, oldest first. */
-export function listDueOccurrences(
-	db: Database.Database,
+export async function listDueOccurrences(
+	db: DbClient,
 	now: Date = new Date()
-): ScheduleOccurrence[] {
+): Promise<ScheduleOccurrence[]> {
 	const today = todayShanghai(now);
-	const calendar = loadWorkingDayCalendar(db);
-	const rows = db.prepare(`${SELECT_SCHEDULES} WHERE s.active = 1`).all() as ScheduleRow[];
-	const hydrated = hydrateSchedules(db, rows, calendar);
+	const calendar = await loadWorkingDayCalendar(db);
+	const rows = await db.query<ScheduleRow>(`${SELECT_SCHEDULES} WHERE s.active = 1`);
+	const hydrated = await hydrateSchedules(db, rows, calendar);
 
 	const due: ScheduleOccurrence[] = [];
 	for (let i = 0; i < rows.length; i++) {
@@ -646,16 +655,16 @@ export function listDueOccurrences(
 }
 
 /** SCH-08 & RPT-10: Active occurrences with today < effectiveDate <= today + windowDays. */
-export function listUpcomingOccurrences(
-	db: Database.Database,
+export async function listUpcomingOccurrences(
+	db: DbClient,
 	windowDays = 30,
 	now: Date = new Date()
-): ScheduleOccurrence[] {
+): Promise<ScheduleOccurrence[]> {
 	const today = todayShanghai(now);
 	const through = addDays(today, Math.max(1, Math.min(windowDays, 365)));
-	const calendar = loadWorkingDayCalendar(db);
-	const rows = db.prepare(`${SELECT_SCHEDULES} WHERE s.active = 1`).all() as ScheduleRow[];
-	const hydrated = hydrateSchedules(db, rows, calendar);
+	const calendar = await loadWorkingDayCalendar(db);
+	const rows = await db.query<ScheduleRow>(`${SELECT_SCHEDULES} WHERE s.active = 1`);
+	const hydrated = await hydrateSchedules(db, rows, calendar);
 
 	const upcoming: ScheduleOccurrence[] = [];
 	for (let i = 0; i < rows.length; i++) {
@@ -680,37 +689,32 @@ export function listUpcomingOccurrences(
 /**
  * SCH-05 & SCH-06: Approve one scheduled occurrence, creating an ordinary entry or transfer pair
  * linked to (schedule_id, schedule_occurrence) and advancing next_occurrence atomically.
- * Retrying approval for an already-approved occurrence replays without duplicating.
  */
-export function approveOccurrence(
-	db: Database.Database,
+export async function approveOccurrence(
+	db: DbClient,
 	scheduleId: string,
 	overrides: ApproveOccurrenceInput = {},
 	now: Date = new Date()
-): ApproveOccurrenceResult {
-	const calendar = loadWorkingDayCalendar(db);
-	const row = db.prepare(`${SELECT_SCHEDULES} WHERE s.id = ?`).get(scheduleId) as
-		ScheduleRow | undefined;
+): Promise<ApproveOccurrenceResult> {
+	const calendar = await loadWorkingDayCalendar(db);
+	const row = await db.queryOne<ScheduleRow>(`${SELECT_SCHEDULES} WHERE s.id = ?`, [scheduleId]);
 	if (!row) throw new AppError('NOT_FOUND', 'Schedule not found');
 
 	const occIndex = overrides.occurrenceIndex ?? row.next_occurrence;
 
-	// Replay guard (SCH-05): check if this occurrence was already approved
-	const existing = db
-		.prepare(
-			`SELECT id, kind, transfer_id FROM transactions
-			 WHERE schedule_id = ? AND schedule_occurrence = ? LIMIT 1`
-		)
-		.get(scheduleId, occIndex) as
-		{ id: string; kind: string; transfer_id: string | null } | undefined;
+	const existing = await db.queryOne<{ id: string; kind: string; transfer_id: string | null }>(
+		`SELECT id, kind, transfer_id FROM transactions
+		 WHERE schedule_id = ? AND schedule_occurrence = ? LIMIT 1`,
+		[scheduleId, occIndex]
+	);
 	if (existing) {
 		return {
 			replayed: true,
 			occurrenceIndex: occIndex,
 			...(existing.kind === 'transfer' && existing.transfer_id
-				? { transfer: getTransfer(db, existing.transfer_id)! }
-				: { transaction: getTransaction(db, existing.id)! }),
-			schedule: getSchedule(db, scheduleId)!
+				? { transfer: (await getTransfer(db, existing.transfer_id))! }
+				: { transaction: (await getTransaction(db, existing.id))! }),
+			schedule: (await getSchedule(db, scheduleId))!
 		};
 	}
 
@@ -742,14 +746,14 @@ export function approveOccurrence(
 		});
 	}
 
-	const hydrated = hydrateSchedules(db, [row], calendar)[0];
+	const hydrated = (await hydrateSchedules(db, [row], calendar))[0];
 	const notes = overrides.notes !== undefined ? overrides.notes.trim() || null : hydrated.notes;
 	const ts = now.toISOString();
 
 	let createdTxnId: string | null = null;
 	let createdTransferId: string | null = null;
 
-	db.transaction(() => {
+	await db.transaction(async (tx) => {
 		if (hydrated.kind === 'transfer') {
 			let transferFen = hydrated.amount;
 			if (overrides.amount !== undefined && overrides.amount.trim()) {
@@ -766,7 +770,7 @@ export function approveOccurrence(
 				overrides.tagIds ?? hydrated.lines[0]?.tags.map((t) => t.id) ?? []
 			);
 			for (const rawName of overrides.newTagNames ?? []) {
-				if (rawName.trim()) tagIds.add(findOrCreateTag(db, rawName, now).tag.id);
+				if (rawName.trim()) tagIds.add((await findOrCreateTag(tx, rawName, now)).tag.id);
 			}
 
 			createdTransferId = randomUUID();
@@ -775,20 +779,15 @@ export function approveOccurrence(
 			const fromLineId = randomUUID();
 			const toLineId = randomUUID();
 
-			const insertTxn = db.prepare(
-				`INSERT INTO transactions
+			const insertTxnSql = `INSERT INTO transactions
 				 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, schedule_id, schedule_occurrence, version, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, 'transfer', NULL, ?, 'uncleared', ?, ?, ?, 1, ?, ?)`
-			);
-			const insertLine = db.prepare(
-				`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-				 VALUES (?, ?, 0, ?, NULL, NULL)`
-			);
-			const insertTag = db.prepare(
-				'INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)'
-			);
+				 VALUES (?, ?, ?, ?, 'transfer', NULL, ?, 'uncleared', ?, ?, ?, 1, ?, ?)`;
+			const insertLineSql = `INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
+				 VALUES (?, ?, 0, ?, NULL, NULL)`;
+			const insertTagSql =
+				'INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING';
 
-			insertTxn.run(
+			await tx.execute(insertTxnSql, [
 				fromTxnId,
 				hydrated.accountId,
 				entryDate,
@@ -799,11 +798,11 @@ export function approveOccurrence(
 				occIndex,
 				ts,
 				ts
-			);
-			insertLine.run(fromLineId, fromTxnId, -transferFen);
-			for (const tid of tagIds) insertTag.run(fromLineId, tid);
+			]);
+			await tx.execute(insertLineSql, [fromLineId, fromTxnId, -transferFen]);
+			for (const tid of tagIds) await tx.execute(insertTagSql, [fromLineId, tid]);
 
-			insertTxn.run(
+			await tx.execute(insertTxnSql, [
 				toTxnId,
 				hydrated.toAccountId!,
 				entryDate,
@@ -814,16 +813,14 @@ export function approveOccurrence(
 				occIndex,
 				ts,
 				ts
-			);
-			insertLine.run(toLineId, toTxnId, transferFen);
-			for (const tid of tagIds) insertTag.run(toLineId, tid);
+			]);
+			await tx.execute(insertLineSql, [toLineId, toTxnId, transferFen]);
+			for (const tid of tagIds) await tx.execute(insertTagSql, [toLineId, tid]);
 		} else {
-			// Ordinary scheduled entry
-			const opening = db
-				.prepare(
-					`SELECT date FROM transactions WHERE account_id = ? AND kind = 'opening_balance' LIMIT 1`
-				)
-				.get(hydrated.accountId) as { date: string } | undefined;
+			const opening = await tx.queryOne<{ date: string }>(
+				`SELECT date FROM transactions WHERE account_id = ? AND kind = 'opening_balance' LIMIT 1`,
+				[hydrated.accountId]
+			);
 			if (opening && entryDate < opening.date) {
 				throw new AppError(
 					'VALIDATION',
@@ -854,7 +851,8 @@ export function approveOccurrence(
 			if (overrides.lines && overrides.lines.length > 0) {
 				const dir = overrides.direction ?? (signedTotal < 0 ? 'out' : 'in');
 				let sum = 0;
-				linesToWrite = overrides.lines.map((l) => {
+				linesToWrite = [];
+				for (const l of overrides.lines) {
 					const p = parseFen(l.amount.trim());
 					if (!p.ok || p.fen <= 0) {
 						throw new AppError('VALIDATION', 'Each line amount must be greater than zero');
@@ -863,15 +861,15 @@ export function approveOccurrence(
 					sum += lFen;
 					const tids = new Set<string>(l.tagIds ?? []);
 					for (const n of l.newTagNames ?? []) {
-						if (n.trim()) tids.add(findOrCreateTag(db, n, now).tag.id);
+						if (n.trim()) tids.add((await findOrCreateTag(tx, n, now)).tag.id);
 					}
-					return {
+					linesToWrite.push({
 						amount: lFen,
 						categoryId: l.categoryId || null,
 						memo: l.memo?.trim() || null,
 						tagIds: [...tids]
-					};
-				});
+					});
+				}
 				if (sum !== signedTotal) {
 					throw new AppError('VALIDATION', 'Split lines must sum to the transaction total');
 				}
@@ -879,7 +877,7 @@ export function approveOccurrence(
 				const base = hydrated.lines[0];
 				const tids = new Set<string>(overrides.tagIds ?? base.tags.map((t) => t.id));
 				for (const n of overrides.newTagNames ?? []) {
-					if (n.trim()) tids.add(findOrCreateTag(db, n, now).tag.id);
+					if (n.trim()) tids.add((await findOrCreateTag(tx, n, now)).tag.id);
 				}
 				linesToWrite = [
 					{
@@ -905,69 +903,74 @@ export function approveOccurrence(
 			}
 
 			createdTxnId = randomUUID();
-			db.prepare(
+			await tx.execute(
 				`INSERT INTO transactions
 				 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, schedule_id, schedule_occurrence, version, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, 'ordinary', ?, ?, 'uncleared', NULL, ?, ?, 1, ?, ?)`
-			).run(
-				createdTxnId,
-				hydrated.accountId,
-				entryDate,
-				signedTotal,
-				hydrated.payeeId,
-				notes,
-				scheduleId,
-				occIndex,
-				ts,
-				ts
+				 VALUES (?, ?, ?, ?, 'ordinary', ?, ?, 'uncleared', NULL, ?, ?, 1, ?, ?)`,
+				[
+					createdTxnId,
+					hydrated.accountId,
+					entryDate,
+					signedTotal,
+					hydrated.payeeId,
+					notes,
+					scheduleId,
+					occIndex,
+					ts,
+					ts
+				]
 			);
 
-			const insertLine = db.prepare(
-				`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-				 VALUES (?, ?, ?, ?, ?, ?)`
-			);
-			const insertTag = db.prepare(
-				'INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)'
-			);
+			const insertLineSql = `INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
+				 VALUES (?, ?, ?, ?, ?, ?)`;
+			const insertTagSql =
+				'INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING';
 
-			linesToWrite.forEach((line, position) => {
+			for (let position = 0; position < linesToWrite.length; position++) {
+				const line = linesToWrite[position];
 				const lineId = randomUUID();
-				insertLine.run(lineId, createdTxnId, position, line.amount, line.categoryId, line.memo);
-				for (const tid of line.tagIds) insertTag.run(lineId, tid);
-			});
+				await tx.execute(insertLineSql, [
+					lineId,
+					createdTxnId,
+					position,
+					line.amount,
+					line.categoryId,
+					line.memo
+				]);
+				for (const tid of line.tagIds) await tx.execute(insertTagSql, [lineId, tid]);
+			}
 		}
 
-		// Advance schedule and deactivate if no further occurrences exist.
 		const nextIdx = occIndex + 1;
 		const hasNext =
 			computeOccurrence({ ...spec, nextOccurrence: nextIdx }, nextIdx, calendar) !== null;
-		db.prepare(
+		await tx.execute(
 			`UPDATE schedules
 			 SET next_occurrence = ?, active = ?, version = version + 1, updated_at = ?
-			 WHERE id = ?`
-		).run(nextIdx, hasNext ? 1 : 0, ts, scheduleId);
-	})();
+			 WHERE id = ?`,
+			[nextIdx, hasNext ? 1 : 0, ts, scheduleId]
+		);
+	});
 
 	return {
 		replayed: false,
 		occurrenceIndex: occIndex,
 		...(createdTransferId
-			? { transfer: getTransfer(db, createdTransferId)! }
-			: { transaction: getTransaction(db, createdTxnId!)! }),
-		schedule: getSchedule(db, scheduleId)!
+			? { transfer: (await getTransfer(db, createdTransferId))! }
+			: { transaction: (await getTransaction(db, createdTxnId!))! }),
+		schedule: (await getSchedule(db, scheduleId))!
 	};
 }
 
 /** SCH-05: Skip one occurrence without creating a transaction, advancing next_occurrence. */
-export function skipOccurrence(
-	db: Database.Database,
+export async function skipOccurrence(
+	db: DbClient,
 	scheduleId: string,
 	expectedOccurrenceIndex?: number,
 	now: Date = new Date()
-): ScheduleView {
-	const calendar = loadWorkingDayCalendar(db);
-	const row = db.prepare(`${SELECT_SCHEDULES} WHERE s.id = ?`).get(scheduleId) as
-		ScheduleRow | undefined;
+): Promise<ScheduleView> {
+	const calendar = await loadWorkingDayCalendar(db);
+	const row = await db.queryOne<ScheduleRow>(`${SELECT_SCHEDULES} WHERE s.id = ?`, [scheduleId]);
 	if (!row) throw new AppError('NOT_FOUND', 'Schedule not found');
 	if (row.active !== 1) throw new AppError('VALIDATION', 'Schedule is not active');
 
@@ -984,11 +987,12 @@ export function skipOccurrence(
 	const hasNext =
 		computeOccurrence({ ...spec, nextOccurrence: nextIdx }, nextIdx, calendar) !== null;
 
-	db.prepare(
+	await db.execute(
 		`UPDATE schedules
 		 SET next_occurrence = ?, active = ?, version = version + 1, updated_at = ?
-		 WHERE id = ?`
-	).run(nextIdx, hasNext ? 1 : 0, now.toISOString(), scheduleId);
+		 WHERE id = ?`,
+		[nextIdx, hasNext ? 1 : 0, now.toISOString(), scheduleId]
+	);
 
-	return getSchedule(db, scheduleId)!;
+	return (await getSchedule(db, scheduleId))!;
 }

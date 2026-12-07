@@ -21,7 +21,7 @@ export const POST: RequestHandler = async ({ request }) => {
 				'Explicit confirmation is required before replacing the current dataset.'
 			);
 		}
-		const result = restoreDataset(getDb(), body.backup);
+		const result = await restoreDataset(await getDb(), body.backup);
 		return json({ restored: true, ...result });
 	} catch (err) {
 		return handleApiError(err);

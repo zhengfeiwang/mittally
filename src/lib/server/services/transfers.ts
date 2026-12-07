@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
 import type { TagRef, TransferView } from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { isFutureDate, isValidDate, todayShanghai } from '../domain/dates.ts';
 import { parseFen } from '../domain/money.ts';
 import { AppError } from './errors.ts';
@@ -36,44 +36,42 @@ interface TransferSideRow {
 	line_id: string;
 }
 
-function loadTransferSides(db: Database.Database, transferId: string): TransferSideRow[] {
-	return db
-		.prepare(
-			`SELECT
-				t.id,
-				t.account_id,
-				a.name AS account_name,
-				a.archived AS account_archived,
-				t.date,
-				t.amount,
-				t.notes,
-				t.cleared,
-				t.version,
-				l.id AS line_id
-			 FROM transactions t
-			 JOIN accounts a ON a.id = t.account_id
-			 JOIN transaction_lines l ON l.transaction_id = t.id AND l.position = 0
-			 WHERE t.transfer_id = ? AND t.kind = 'transfer'
-			 ORDER BY t.amount ASC`
-		)
-		.all(transferId) as TransferSideRow[];
+async function loadTransferSides(db: DbClient, transferId: string): Promise<TransferSideRow[]> {
+	return db.query<TransferSideRow>(
+		`SELECT
+			t.id,
+			t.account_id,
+			a.name AS account_name,
+			a.archived AS account_archived,
+			t.date,
+			t.amount,
+			t.notes,
+			t.cleared,
+			t.version,
+			l.id AS line_id
+		 FROM transactions t
+		 JOIN accounts a ON a.id = t.account_id
+		 JOIN transaction_lines l ON l.transaction_id = t.id AND l.position = 0
+		 WHERE t.transfer_id = ? AND t.kind = 'transfer'
+		 ORDER BY t.amount ASC`,
+		[transferId]
+	);
 }
 
-function loadLineTags(db: Database.Database, lineId: string): TagRef[] {
-	const rows = db
-		.prepare(
-			`SELECT tg.id, tg.name, tg.archived
-			 FROM line_tags lt
-			 JOIN tags tg ON tg.id = lt.tag_id
-			 WHERE lt.line_id = ?
-			 ORDER BY tg.name_normalized ASC`
-		)
-		.all(lineId) as { id: string; name: string; archived: number }[];
+async function loadLineTags(db: DbClient, lineId: string): Promise<TagRef[]> {
+	const rows = await db.query<{ id: string; name: string; archived: number }>(
+		`SELECT tg.id, tg.name, tg.archived
+		 FROM line_tags lt
+		 JOIN tags tg ON tg.id = lt.tag_id
+		 WHERE lt.line_id = ?
+		 ORDER BY tg.name_normalized ASC`,
+		[lineId]
+	);
 	return rows.map((r) => ({ id: r.id, name: r.name, archived: r.archived === 1 }));
 }
 
-export function getTransfer(db: Database.Database, transferId: string): TransferView | null {
-	const sides = loadTransferSides(db, transferId);
+export async function getTransfer(db: DbClient, transferId: string): Promise<TransferView | null> {
+	const sides = await loadTransferSides(db, transferId);
 	if (sides.length !== 2) return null;
 	const [fromSide, toSide] = sides; // ORDER BY amount ASC: negative first, positive second
 	return {
@@ -85,18 +83,18 @@ export function getTransfer(db: Database.Database, transferId: string): Transfer
 		toAccountId: toSide.account_id,
 		toAccountName: toSide.account_name,
 		notes: fromSide.notes,
-		tags: loadLineTags(db, fromSide.line_id),
+		tags: await loadLineTags(db, fromSide.line_id),
 		version: fromSide.version,
 		fromTransactionId: fromSide.id,
 		toTransactionId: toSide.id
 	};
 }
 
-function validateTransferInput(
-	db: Database.Database,
+async function validateTransferInput(
+	db: DbClient,
 	input: TransferInput,
 	now: Date
-): { fen: number; date: string; notes: string | null } {
+): Promise<{ fen: number; date: string; notes: string | null }> {
 	const fieldErrors: Record<string, string> = {};
 
 	if (!input.fromAccountId) {
@@ -131,8 +129,10 @@ function validateTransferInput(
 		['fromAccountId', input.fromAccountId],
 		['toAccountId', input.toAccountId]
 	] as const) {
-		const acc = db.prepare('SELECT id, archived FROM accounts WHERE id = ?').get(accId) as
-			{ id: string; archived: number } | undefined;
+		const acc = await db.queryOne<{ id: string; archived: number }>(
+			'SELECT id, archived FROM accounts WHERE id = ?',
+			[accId]
+		);
 		if (!acc) {
 			throw new AppError('VALIDATION', 'Selected account does not exist', {
 				fieldErrors: { [field]: 'Selected account does not exist' }
@@ -149,16 +149,16 @@ function validateTransferInput(
 	return { fen: parsed.fen, date, notes };
 }
 
-function resolveTransferTags(
-	db: Database.Database,
+async function resolveTransferTags(
+	db: DbClient,
 	tagIds: string[] | undefined,
 	newTagNames: string[] | undefined,
 	allowedArchivedIds: Set<string>,
 	now: Date
-): Set<string> {
+): Promise<Set<string>> {
 	const resolved = new Set<string>();
 	for (const tagId of tagIds ?? []) {
-		const tag = getTag(db, tagId);
+		const tag = await getTag(db, tagId);
 		if (!tag) {
 			throw new AppError('VALIDATION', 'One or more selected tags do not exist', {
 				fieldErrors: { tags: 'Selected tag does not exist' }
@@ -173,19 +173,19 @@ function resolveTransferTags(
 	}
 	for (const rawName of newTagNames ?? []) {
 		if (!rawName.trim()) continue;
-		const { tag } = findOrCreateTag(db, rawName, now);
+		const { tag } = await findOrCreateTag(db, rawName, now);
 		resolved.add(tag.id);
 	}
 	return resolved;
 }
 
-export function createTransfer(
-	db: Database.Database,
+export async function createTransfer(
+	db: DbClient,
 	input: TransferInput,
 	now: Date = new Date(),
 	hooks?: TransferWriteHooks
-): TransferView {
-	const { fen, date, notes } = validateTransferInput(db, input, now);
+): Promise<TransferView> {
+	const { fen, date, notes } = await validateTransferInput(db, input, now);
 	const transferId = randomUUID();
 	const fromTxnId = randomUUID();
 	const toTxnId = randomUUID();
@@ -195,21 +195,18 @@ export function createTransfer(
 
 	const initialCleared = input.cleared === 'cleared' ? 'cleared' : 'uncleared';
 
-	db.transaction(() => {
-		const tags = resolveTransferTags(db, input.tagIds, input.newTagNames, new Set(), now);
+	await db.transaction(async (tx) => {
+		const tags = await resolveTransferTags(tx, input.tagIds, input.newTagNames, new Set(), now);
 
-		const insertTxn = db.prepare(
-			`INSERT INTO transactions
+		const insertTxnSql = `INSERT INTO transactions
 			 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 'transfer', NULL, ?, ?, ?, 1, ?, ?)`
-		);
-		const insertLine = db.prepare(
-			`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-			 VALUES (?, ?, 0, ?, NULL, NULL)`
-		);
-		const insertTag = db.prepare('INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)');
+			 VALUES (?, ?, ?, ?, 'transfer', NULL, ?, ?, ?, 1, ?, ?)`;
+		const insertLineSql = `INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
+			 VALUES (?, ?, 0, ?, NULL, NULL)`;
+		const insertTagSql =
+			'INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING';
 
-		insertTxn.run(
+		await tx.execute(insertTxnSql, [
 			fromTxnId,
 			input.fromAccountId,
 			date,
@@ -219,29 +216,39 @@ export function createTransfer(
 			transferId,
 			ts,
 			ts
-		);
-		insertLine.run(fromLineId, fromTxnId, -fen);
-		for (const tagId of tags) insertTag.run(fromLineId, tagId);
+		]);
+		await tx.execute(insertLineSql, [fromLineId, fromTxnId, -fen]);
+		for (const tagId of tags) await tx.execute(insertTagSql, [fromLineId, tagId]);
 
 		hooks?.afterFirstSideWrite?.();
 
-		insertTxn.run(toTxnId, input.toAccountId, date, fen, notes, initialCleared, transferId, ts, ts);
-		insertLine.run(toLineId, toTxnId, fen);
-		for (const tagId of tags) insertTag.run(toLineId, tagId);
-	})();
+		await tx.execute(insertTxnSql, [
+			toTxnId,
+			input.toAccountId,
+			date,
+			fen,
+			notes,
+			initialCleared,
+			transferId,
+			ts,
+			ts
+		]);
+		await tx.execute(insertLineSql, [toLineId, toTxnId, fen]);
+		for (const tagId of tags) await tx.execute(insertTagSql, [toLineId, tagId]);
+	});
 
-	return getTransfer(db, transferId)!;
+	return (await getTransfer(db, transferId))!;
 }
 
-export function updateTransfer(
-	db: Database.Database,
+export async function updateTransfer(
+	db: DbClient,
 	transferId: string,
 	input: TransferInput,
 	expectedVersion: number,
 	now: Date = new Date(),
 	hooks?: TransferWriteHooks
-): TransferView {
-	const sides = loadTransferSides(db, transferId);
+): Promise<TransferView> {
+	const sides = await loadTransferSides(db, transferId);
 	if (sides.length !== 2) {
 		throw new AppError('NOT_FOUND', 'Transfer not found');
 	}
@@ -253,11 +260,11 @@ export function updateTransfer(
 		throw new AppError(
 			'CONFLICT',
 			'This transfer was modified elsewhere. Reload and review before saving.',
-			{ current: getTransfer(db, transferId) }
+			{ current: await getTransfer(db, transferId) }
 		);
 	}
 
-	const { fen, date, notes } = validateTransferInput(db, input, now);
+	const { fen, date, notes } = await validateTransferInput(db, input, now);
 	const hasReconciledSide = fromSide.cleared === 'reconciled' || toSide.cleared === 'reconciled';
 	if (
 		hasReconciledSide &&
@@ -272,43 +279,42 @@ export function updateTransfer(
 			'One or both sides of this transfer are reconciled. Confirm to alter a reconciled balance.'
 		);
 	}
-	const existingTags = new Set(loadLineTags(db, fromSide.line_id).map((t) => t.id));
+	const existingTags = new Set((await loadLineTags(db, fromSide.line_id)).map((t) => t.id));
 	const ts = now.toISOString();
 
-	db.transaction(() => {
-		const tags = resolveTransferTags(db, input.tagIds, input.newTagNames, existingTags, now);
+	await db.transaction(async (tx) => {
+		const tags = await resolveTransferTags(tx, input.tagIds, input.newTagNames, existingTags, now);
 
-		const updateTxn = db.prepare(
-			`UPDATE transactions
+		const updateTxnSql = `UPDATE transactions
 			 SET account_id = ?, date = ?, amount = ?, notes = ?, version = version + 1, updated_at = ?
-			 WHERE id = ?`
-		);
-		const updateLine = db.prepare('UPDATE transaction_lines SET amount = ? WHERE id = ?');
-		const clearTags = db.prepare('DELETE FROM line_tags WHERE line_id = ?');
-		const insertTag = db.prepare('INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)');
+			 WHERE id = ?`;
+		const updateLineSql = 'UPDATE transaction_lines SET amount = ? WHERE id = ?';
+		const clearTagsSql = 'DELETE FROM line_tags WHERE line_id = ?';
+		const insertTagSql =
+			'INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING';
 
-		updateTxn.run(input.fromAccountId, date, -fen, notes, ts, fromSide.id);
-		updateLine.run(-fen, fromSide.line_id);
-		clearTags.run(fromSide.line_id);
-		for (const tagId of tags) insertTag.run(fromSide.line_id, tagId);
+		await tx.execute(updateTxnSql, [input.fromAccountId, date, -fen, notes, ts, fromSide.id]);
+		await tx.execute(updateLineSql, [-fen, fromSide.line_id]);
+		await tx.execute(clearTagsSql, [fromSide.line_id]);
+		for (const tagId of tags) await tx.execute(insertTagSql, [fromSide.line_id, tagId]);
 
 		hooks?.afterFirstSideWrite?.();
 
-		updateTxn.run(input.toAccountId, date, fen, notes, ts, toSide.id);
-		updateLine.run(fen, toSide.line_id);
-		clearTags.run(toSide.line_id);
-		for (const tagId of tags) insertTag.run(toSide.line_id, tagId);
-	})();
+		await tx.execute(updateTxnSql, [input.toAccountId, date, fen, notes, ts, toSide.id]);
+		await tx.execute(updateLineSql, [fen, toSide.line_id]);
+		await tx.execute(clearTagsSql, [toSide.line_id]);
+		for (const tagId of tags) await tx.execute(insertTagSql, [toSide.line_id, tagId]);
+	});
 
-	return getTransfer(db, transferId)!;
+	return (await getTransfer(db, transferId))!;
 }
 
-export function deleteTransfer(
-	db: Database.Database,
+export async function deleteTransfer(
+	db: DbClient,
 	transferId: string,
 	options?: { confirmReconciled?: boolean }
-): void {
-	const sides = loadTransferSides(db, transferId);
+): Promise<void> {
+	const sides = await loadTransferSides(db, transferId);
 	if (sides.length === 0) {
 		throw new AppError('NOT_FOUND', 'Transfer not found');
 	}
@@ -321,9 +327,9 @@ export function deleteTransfer(
 			'One or both sides of this transfer are reconciled. Confirm to delete.'
 		);
 	}
-	db.transaction(() => {
-		db.prepare("DELETE FROM transactions WHERE transfer_id = ? AND kind = 'transfer'").run(
+	await db.transaction(async (tx) => {
+		await tx.execute("DELETE FROM transactions WHERE transfer_id = ? AND kind = 'transfer'", [
 			transferId
-		);
-	})();
+		]);
+	});
 }

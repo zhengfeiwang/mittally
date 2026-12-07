@@ -26,9 +26,9 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = transferSchema.parse(await parseJsonBody(request));
-		const db = getDb();
-		const result = runIdempotent(db, getIdempotencyKey(request), 201, () => ({
-			transfer: createTransfer(db, body)
+		const db = await getDb();
+		const result = await runIdempotent(db, getIdempotencyKey(request), 201, async (tx) => ({
+			transfer: await createTransfer(tx, body)
 		}));
 		return json(result.body, { status: result.status });
 	} catch (err) {

@@ -23,9 +23,9 @@ const updateTransferSchema = z.object({
 	confirmReconciled: z.boolean().optional()
 });
 
-export const GET: RequestHandler = ({ params }) => {
+export const GET: RequestHandler = async ({ params }) => {
 	try {
-		const transfer = getTransfer(getDb(), params.transferId);
+		const transfer = await getTransfer(await getDb(), params.transferId);
 		if (!transfer) throw new AppError('NOT_FOUND', 'Transfer not found');
 		return json({ transfer });
 	} catch (err) {
@@ -38,18 +38,18 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		requireCsrfHeader(request);
 		const body = updateTransferSchema.parse(await parseJsonBody(request));
 		const expectedVersion = requireIfVersion(request, body.version);
-		const transfer = updateTransfer(getDb(), params.transferId, body, expectedVersion);
+		const transfer = await updateTransfer(await getDb(), params.transferId, body, expectedVersion);
 		return json({ transfer });
 	} catch (err) {
 		return handleApiError(err);
 	}
 };
 
-export const DELETE: RequestHandler = ({ params, request, url }) => {
+export const DELETE: RequestHandler = async ({ params, request, url }) => {
 	try {
 		requireCsrfHeader(request);
 		const confirmReconciled = url.searchParams.get('confirmReconciled') === 'true';
-		deleteTransfer(getDb(), params.transferId, { confirmReconciled });
+		await deleteTransfer(await getDb(), params.transferId, { confirmReconciled });
 		return new Response(null, { status: 204 });
 	} catch (err) {
 		return handleApiError(err);

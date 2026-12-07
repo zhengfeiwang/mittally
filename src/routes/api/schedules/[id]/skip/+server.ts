@@ -12,7 +12,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		requireCsrfHeader(request);
 		const raw = await request.text();
 		const body = raw.trim() ? skipSchema.parse(JSON.parse(raw)) : {};
-		const schedule = skipOccurrence(getDb(), params.id, body?.occurrenceIndex);
+		const schedule = await skipOccurrence(await getDb(), params.id, body?.occurrenceIndex);
 		return json({ schedule });
 	} catch (err) {
 		return handleApiError(err);

@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
-import { openDatabase } from '../src/lib/server/db/connection.ts';
+import { openRawSqlite } from '../src/lib/server/db/connection.ts';
+import { createSqliteClient } from '../src/lib/server/db/sqlite.ts';
 import { formatFen } from '../src/lib/server/domain/money.ts';
 import { listAccounts } from '../src/lib/server/services/accounts.ts';
 import { exportDataset } from '../src/lib/server/services/recovery.ts';
@@ -49,21 +50,22 @@ async function main(): Promise<void> {
 			await pipeline(createReadStream(archivePath), createWriteStream(restoredPath));
 		}
 
-		const db = openDatabase(restoredPath);
+		const raw = openRawSqlite(restoredPath);
+		const db = createSqliteClient(raw);
 		try {
-			const integrity = db.pragma('integrity_check') as Array<{ integrity_check: string }>;
+			const integrity = raw.pragma('integrity_check') as Array<{ integrity_check: string }>;
 			if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok') {
 				throw new Error(`SQLite integrity_check failed: ${JSON.stringify(integrity)}`);
 			}
 
-			const fkViolations = db.pragma('foreign_key_check') as unknown[];
+			const fkViolations = raw.pragma('foreign_key_check') as unknown[];
 			if (fkViolations.length > 0) {
 				throw new Error(`SQLite foreign_key_check found ${fkViolations.length} violation(s)`);
 			}
 
-			const exported = exportDataset(db);
-			const { accounts, combinedBalance } = listAccounts(db);
-			const overview = getOverviewReport(db, {});
+			const exported = await exportDataset(db);
+			const { accounts, combinedBalance } = await listAccounts(db);
+			const overview = await getOverviewReport(db, {});
 
 			console.log(`Restore drill PASSED for ${archivePath}`);
 			console.log(`  Format version:   v${exported.formatVersion}`);
@@ -74,7 +76,7 @@ async function main(): Promise<void> {
 			console.log(`  Tags / Payees:    ${exported.tags.length} / ${exported.payees.length}`);
 			console.log(`  Ordinary net:     CNY ${formatFen(overview.activity.net)}`);
 		} finally {
-			db.close();
+			await db.close();
 		}
 	} finally {
 		rmSync(scratchDir, { recursive: true, force: true });

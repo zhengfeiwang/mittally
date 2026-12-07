@@ -15,7 +15,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = bulkSchema.parse(await parseJsonBody(request));
-		return json(bulkUpdateTags(getDb(), body));
+		return json(await bulkUpdateTags(await getDb(), body));
 	} catch (err) {
 		return handleApiError(err);
 	}

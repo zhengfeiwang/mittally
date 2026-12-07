@@ -10,8 +10,8 @@ import {
 import { listTags } from '$lib/server/services/tags';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = ({ url }) => {
-	const db = getDb();
+export const load: PageServerLoad = async ({ url }) => {
+	const db = await getDb();
 	const today = todayShanghai();
 	const scopeAllDates = url.searchParams.get('allDates') === 'true';
 
@@ -37,17 +37,17 @@ export const load: PageServerLoad = ({ url }) => {
 		untagged
 	};
 
-	const { accounts } = listAccounts(db);
-	const allTags = listTags(db, true);
+	const { accounts } = await listAccounts(db);
+	const allTags = await listTags(db, true);
 
 	return {
 		today,
 		accounts,
 		allTags,
-		overview: getOverviewReport(db, filter),
-		monthly: getMonthlyReport(db, filter),
-		categories: getCategoryReport(db, filter),
-		tags: getTagReport(db, filter),
+		overview: await getOverviewReport(db, filter),
+		monthly: await getMonthlyReport(db, filter),
+		categories: await getCategoryReport(db, filter),
+		tags: await getTagReport(db, filter),
 		filters: {
 			accountId: accountId ?? '',
 			dateFrom: dateFrom ?? '',

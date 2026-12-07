@@ -10,7 +10,7 @@ import {
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
-import { getDbPath, openDatabase } from '../src/lib/server/db/connection.ts';
+import { getDatabaseUrl, getDbPath, openRawSqlite } from '../src/lib/server/db/connection.ts';
 
 const KEEP_DAILY = 14;
 const KEEP_WEEKLY = 8;
@@ -91,6 +91,14 @@ async function uploadToAzureBlob(sasContainerUrl: string, filePath: string): Pro
 }
 
 async function main(): Promise<void> {
+	if (getDatabaseUrl()) {
+		console.log(
+			'DATABASE_URL is set (PostgreSQL mode). This script backs up local SQLite files only.\n' +
+				'For PostgreSQL, use `pg_dump` or Azure Database for PostgreSQL managed automated backups / Point-in-Time Restore (PITR).'
+		);
+		return;
+	}
+
 	const dbPath = getDbPath();
 	if (dbPath === ':memory:') {
 		throw new Error('Cannot back up an in-memory database.');
@@ -103,11 +111,11 @@ async function main(): Promise<void> {
 	const rawSnapshot = path.join(backupDir, `mittally-${stamp}.sqlite`);
 	const gzSnapshot = `${rawSnapshot}.gz`;
 
-	const db = openDatabase(dbPath);
+	const raw = openRawSqlite(dbPath);
 	try {
-		await db.backup(rawSnapshot);
+		await raw.backup(rawSnapshot);
 	} finally {
-		db.close();
+		raw.close();
 	}
 
 	try {

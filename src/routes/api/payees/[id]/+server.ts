@@ -11,17 +11,17 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = renameSchema.parse(await parseJsonBody(request));
-		const payee = renamePayee(getDb(), params.id, body.name);
+		const payee = await renamePayee(await getDb(), params.id, body.name);
 		return json({ payee });
 	} catch (err) {
 		return handleApiError(err);
 	}
 };
 
-export const DELETE: RequestHandler = ({ params, request }) => {
+export const DELETE: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
-		deletePayee(getDb(), params.id);
+		await deletePayee(await getDb(), params.id);
 		return new Response(null, { status: 204 });
 	} catch (err) {
 		return handleApiError(err);

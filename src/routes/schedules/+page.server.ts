@@ -10,15 +10,15 @@ import {
 import { listTags } from '$lib/server/services/tags';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = () => {
-	const db = getDb();
+export const load: PageServerLoad = async () => {
+	const db = await getDb();
 	return {
-		accounts: listAccounts(db).accounts.filter((a) => !a.archived),
-		categories: listCategories(db, false),
-		tags: listTags(db, false),
-		payees: listPayees(db, false),
-		schedules: listSchedules(db),
-		due: listDueOccurrences(db),
-		upcoming: listUpcomingOccurrences(db, 30)
+		accounts: (await listAccounts(db)).accounts.filter((a) => !a.archived),
+		categories: await listCategories(db, false),
+		tags: await listTags(db, false),
+		payees: await listPayees(db, false),
+		schedules: await listSchedules(db),
+		due: await listDueOccurrences(db),
+		upcoming: await listUpcomingOccurrences(db, 30)
 	};
 };

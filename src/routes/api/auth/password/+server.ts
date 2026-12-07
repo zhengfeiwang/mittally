@@ -19,16 +19,16 @@ export const POST: RequestHandler = async ({ request, locals, cookies, getClient
 	try {
 		requireCsrfHeader(request);
 		const body = passwordSchema.parse(await parseJsonBody(request));
-		const db = getDb();
+		const db = await getDb();
 
-		changeOwnerPassword(db, body, locals.sessionToken);
+		await changeOwnerPassword(db, body, locals.sessionToken);
 
 		// If the user just set a password for the first time (wasn't logged in yet),
 		// automatically create a session so they aren't immediately kicked out.
 		if (!locals.authenticated) {
 			const clientKey =
 				request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || getClientAddress();
-			const { token } = login(db, body.newPassword, clientKey);
+			const { token } = await login(db, body.newPassword, clientKey);
 			const isSecure =
 				process.env.SECURE_COOKIES === 'true' ||
 				(process.env.SECURE_COOKIES !== 'false' && process.env.NODE_ENV === 'production');

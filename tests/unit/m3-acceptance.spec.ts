@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type Database from 'better-sqlite3';
+import type { DbClient } from '$lib/server/db/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '$lib/server/db/connection';
 import { createAccount, listAccounts } from '$lib/server/services/accounts';
@@ -39,20 +39,20 @@ import {
 const NOW = new Date('2026-09-30T04:00:00Z'); // 2026-09-30 12:00 Asia/Shanghai
 
 let dir: string;
-let db: Database.Database;
+let db: DbClient;
 
 beforeEach(() => {
 	dir = mkdtempSync(path.join(tmpdir(), 'mittally-m3-'));
 	db = openDatabase(path.join(dir, 'test.sqlite'));
 });
 
-afterEach(() => {
-	db.close();
+afterEach(async () => {
+	await db.close();
 	rmSync(dir, { recursive: true, force: true });
 });
 
-function buildFixtureB() {
-	const debit = createAccount(
+async function buildFixtureB() {
+	const debit = await createAccount(
 		db,
 		{
 			name: 'Debit Card',
@@ -63,7 +63,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const credit = createAccount(
+	const credit = await createAccount(
 		db,
 		{
 			name: 'Credit Card',
@@ -75,11 +75,11 @@ function buildFixtureB() {
 		NOW
 	);
 
-	const groceries = createCategory(db, 'Groceries', NOW);
-	const household = createCategory(db, 'Household', NOW);
-	const dining = createCategory(db, 'Dining', NOW);
+	const groceries = await createCategory(db, 'Groceries', NOW);
+	const household = await createCategory(db, 'Household', NOW);
+	const dining = await createCategory(db, 'Dining', NOW);
 
-	const b1 = createTransaction(
+	const b1 = await createTransaction(
 		db,
 		{
 			accountId: credit.id,
@@ -94,7 +94,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const b2 = createTransaction(
+	const b2 = await createTransaction(
 		db,
 		{
 			accountId: debit.id,
@@ -107,7 +107,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const b3 = createTransaction(
+	const b3 = await createTransaction(
 		db,
 		{
 			accountId: credit.id,
@@ -120,7 +120,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const b4 = createTransfer(
+	const b4 = await createTransfer(
 		db,
 		{
 			fromAccountId: debit.id,
@@ -130,7 +130,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const b5 = createTransaction(
+	const b5 = await createTransaction(
 		db,
 		{
 			accountId: credit.id,
@@ -151,7 +151,7 @@ function buildFixtureB() {
 		NOW
 	);
 
-	const tags = listTags(db);
+	const tags = await listTags(db);
 	const movingTag = tags.find((t) => t.name === 'Moving')!;
 	const reimbTag = tags.find((t) => t.name === 'Reimbursable')!;
 
@@ -159,21 +159,21 @@ function buildFixtureB() {
 }
 
 describe('PRD §10 Acceptance Check 23 (Reconciliation & Fixture B complete)', () => {
-	it('reconciles Debit Card with -10.00 adjustment, keeps activity totals unchanged, and guards reconciled edits', () => {
-		const fx = buildFixtureB();
+	it('reconciles Debit Card with -10.00 adjustment, keeps activity totals unchanged, and guards reconciled edits', async () => {
+		const fx = await buildFixtureB();
 
 		// Mark all Debit Card entries through today as cleared (B2 + B4a; B0 opening is already reconciled)
-		const cleared = clearThroughToday(db, fx.debit.id, NOW);
+		const cleared = await clearThroughToday(db, fx.debit.id, NOW);
 		expect(cleared.clearedCount).toBe(2);
 		expect(cleared.preview.clearedBalance).toBe(EXPECTED_B_RECONCILIATION.clearedBalanceBefore);
 
 		// Mismatch without createAdjustment=true is rejected
-		expect(() =>
+		await expect(
 			reconcileAccount(db, fx.debit.id, { actualBalance: '1240.00', createAdjustment: false }, NOW)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 
 		// Reconcile with createAdjustment=true produces B6 (-10.00)
-		const rec = reconcileAccount(
+		const rec = await reconcileAccount(
 			db,
 			fx.debit.id,
 			{ actualBalance: '1240.00', createAdjustment: true, date: '2026-09-30' },
@@ -188,25 +188,29 @@ describe('PRD §10 Acceptance Check 23 (Reconciliation & Fixture B complete)', (
 		expect(rec.account.clearedBalance).toBe(EXPECTED_B_BALANCES.debitCard);
 
 		// Combined balance matches Fixture B verbatim (1,240 - 120 = 1,120)
-		expect(listAccounts(db).combinedBalance).toBe(EXPECTED_B_BALANCES.combined);
+		expect((await listAccounts(db)).combinedBalance).toBe(EXPECTED_B_BALANCES.combined);
 
 		// All Debit entries are now reconciled
-		expect(getTransaction(db, fx.b2.id)!.cleared).toBe('reconciled');
-		expect(getReconcilePreview(db, fx.debit.id).unclearedCount).toBe(0);
-		expect(listReconciliations(db, fx.debit.id)).toHaveLength(1);
+		expect((await getTransaction(db, fx.b2.id))!.cleared).toBe('reconciled');
+		expect((await getReconcilePreview(db, fx.debit.id)).unclearedCount).toBe(0);
+		expect(await listReconciliations(db, fx.debit.id)).toHaveLength(1);
 
 		// Activity totals are completely unchanged by the adjustment
-		expect(listTransactions(db).summary).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
+		expect((await listTransactions(db)).summary).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
 
 		// Overview report lists the -10.00 adjustment separately
-		const overview = getOverviewReport(db, { dateFrom: '2026-09-01', dateTo: '2026-09-30' }, NOW);
+		const overview = await getOverviewReport(
+			db,
+			{ dateFrom: '2026-09-01', dateTo: '2026-09-30' },
+			NOW
+		);
 		expect(overview.activity).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
 		expect(overview.adjustmentsTotal).toBe(EXPECTED_B_BALANCES.adjustments);
 		expect(overview.adjustmentsCount).toBe(1);
 
 		// REC-06: Editing B2's amount without confirmReconciled throws 409 RECONCILED_CONFIRMATION_REQUIRED
 		try {
-			updateTransaction(
+			await updateTransaction(
 				db,
 				fx.b2.id,
 				{
@@ -229,7 +233,7 @@ describe('PRD §10 Acceptance Check 23 (Reconciliation & Fixture B complete)', (
 		}
 
 		// Retrying with confirmReconciled: true succeeds
-		const edited = updateTransaction(
+		const edited = await updateTransaction(
 			db,
 			fx.b2.id,
 			{
@@ -248,17 +252,19 @@ describe('PRD §10 Acceptance Check 23 (Reconciliation & Fixture B complete)', (
 		expect(edited.amount).toBe(-51_000);
 
 		// Deleting a reconciled entry also requires confirmReconciled
-		expect(() => deleteTransaction(db, fx.b2.id)).toThrow(AppError);
-		expect(() => deleteTransaction(db, fx.b2.id, { confirmReconciled: true })).not.toThrow();
+		await expect(deleteTransaction(db, fx.b2.id)).rejects.toThrow(AppError);
+		await expect(
+			deleteTransaction(db, fx.b2.id, { confirmReconciled: true })
+		).resolves.toBeUndefined();
 	});
 
-	it('answering Yes to a matching balance creates no adjustment and reconciles cleared entries', () => {
-		const fx = buildFixtureB();
-		setTransactionCleared(db, fx.b1.id, 'cleared', NOW);
-		const preview = getReconcilePreview(db, fx.credit.id);
+	it('answering Yes to a matching balance creates no adjustment and reconciles cleared entries', async () => {
+		const fx = await buildFixtureB();
+		await setTransactionCleared(db, fx.b1.id, 'cleared', NOW);
+		const preview = await getReconcilePreview(db, fx.credit.id);
 		expect(preview.clearedBalance).toBe(-30_000);
 
-		const rec = reconcileAccount(
+		const rec = await reconcileAccount(
 			db,
 			fx.credit.id,
 			{ actualBalance: '-300.00', createAdjustment: false },
@@ -266,13 +272,13 @@ describe('PRD §10 Acceptance Check 23 (Reconciliation & Fixture B complete)', (
 		);
 		expect(rec.adjustment).toBeNull();
 		expect(rec.reconciledCount).toBe(1);
-		expect(getTransaction(db, fx.b1.id)!.cleared).toBe('reconciled');
+		expect((await getTransaction(db, fx.b1.id))!.cleared).toBe('reconciled');
 	});
 });
 
 describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', () => {
-	it('paginates deterministically while summary always equals the full matching dataset', () => {
-		const acc = createAccount(
+	it('paginates deterministically while summary always equals the full matching dataset', async () => {
+		const acc = await createAccount(
 			db,
 			{
 				name: 'Main',
@@ -287,7 +293,7 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 		// Create 12 ordinary entries of -10.00 each (total -120.00, 13 entries incl. opening)
 		for (let i = 1; i <= 12; i++) {
 			const day = String(i).padStart(2, '0');
-			createTransaction(
+			await createTransaction(
 				db,
 				{
 					accountId: acc.id,
@@ -312,7 +318,7 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 		let cursor: string | undefined;
 		let pages = 0;
 		for (;;) {
-			const page = listTransactions(db, { limit: 5, cursor });
+			const page = await listTransactions(db, { limit: 5, cursor });
 			pages += 1;
 			expect(page.totalCount).toBe(13);
 			// Summary MUST equal the full matching set on every single page (RPT-06)
@@ -328,15 +334,18 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 		expect(seenIds.size).toBe(13);
 	});
 
-	it('monthly, category, and tag reports match Fixture B verbatim and drill-down matches totals', () => {
-		const fx = buildFixtureB();
+	it('monthly, category, and tag reports match Fixture B verbatim and drill-down matches totals', async () => {
+		const fx = await buildFixtureB();
 
-		const monthly = getMonthlyReport(db, { dateFrom: '2026-09-01', dateTo: '2026-09-30' });
+		const monthly = await getMonthlyReport(db, { dateFrom: '2026-09-01', dateTo: '2026-09-30' });
 		expect(monthly.rows).toHaveLength(1);
 		expect(monthly.rows[0].month).toBe('2026-09');
 		expect(monthly.rows[0].summary).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
 
-		const categories = getCategoryReport(db, { dateFrom: '2026-09-01', dateTo: '2026-09-30' });
+		const categories = await getCategoryReport(db, {
+			dateFrom: '2026-09-01',
+			dateTo: '2026-09-30'
+		});
 		const catByName = new Map(categories.rows.map((r) => [r.categoryName, r.summary]));
 		expect(catByName.get('Groceries')).toEqual(EXPECTED_B_SUMMARIES.categoryGroceries);
 		expect(catByName.get('Household')).toEqual(EXPECTED_B_SUMMARIES.categoryHousehold);
@@ -344,7 +353,7 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 		expect(categories.total).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
 
 		// Drill-down for Household matches category report exactly
-		const drilldown = listTransactions(db, {
+		const drilldown = await listTransactions(db, {
 			dateFrom: '2026-09-01',
 			dateTo: '2026-09-30',
 			categoryId: fx.household.id
@@ -352,7 +361,7 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 		expect(drilldown.summary).toEqual(EXPECTED_B_SUMMARIES.categoryHousehold);
 
 		// Tag report: per-tag rows and deduplicated combinedSummary
-		const tagReport = getTagReport(db, {
+		const tagReport = await getTagReport(db, {
 			dateFrom: '2026-09-01',
 			dateTo: '2026-09-30',
 			tagIds: [fx.movingTag.id, fx.reimbTag.id],
@@ -364,7 +373,7 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 		expect(tagReport.combinedSummary).toEqual(EXPECTED_B_SUMMARIES.anyMovingReimbursable);
 
 		// Tag report with All mode
-		const tagAll = getTagReport(db, {
+		const tagAll = await getTagReport(db, {
 			dateFrom: '2026-09-01',
 			dateTo: '2026-09-30',
 			tagIds: [fx.movingTag.id, fx.reimbTag.id],
@@ -373,17 +382,17 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 		expect(tagAll.combinedSummary).toEqual(EXPECTED_B_SUMMARIES.allMovingReimbursable);
 	});
 
-	it('adjustAccountBalance posts a cleared adjustment excluded from ordinary activity and no-ops when unchanged', () => {
-		const fx = buildFixtureB();
-		const beforeActivity = listTransactions(db).summary;
+	it('adjustAccountBalance posts a cleared adjustment excluded from ordinary activity and no-ops when unchanged', async () => {
+		const fx = await buildFixtureB();
+		const beforeActivity = (await listTransactions(db)).summary;
 
 		// No-op when target matches current balance (1,250.00)
-		const noop = adjustAccountBalance(db, fx.debit.id, { targetBalance: '1250.00' }, NOW);
+		const noop = await adjustAccountBalance(db, fx.debit.id, { targetBalance: '1250.00' }, NOW);
 		expect(noop.adjustment).toBeNull();
 		expect(noop.account.balance).toBe(125_000);
 
 		// Adjust to 1,300.00 -> posts +50.00 cleared adjustment
-		const adjusted = adjustAccountBalance(
+		const adjusted = await adjustAccountBalance(
 			db,
 			fx.debit.id,
 			{ targetBalance: '1300.00', date: '2026-09-30' },
@@ -396,6 +405,6 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 		expect(adjusted.account.balance).toBe(130_000);
 
 		// Ordinary activity totals remain unaffected
-		expect(listTransactions(db).summary).toEqual(beforeActivity);
+		expect((await listTransactions(db)).summary).toEqual(beforeActivity);
 	});
 });

@@ -14,7 +14,7 @@ export const PUT: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = openingSchema.parse(await parseJsonBody(request));
-		const account = updateOpeningBalance(getDb(), params.id, body);
+		const account = await updateOpeningBalance(await getDb(), params.id, body);
 		return json({ account });
 	} catch (err) {
 		return handleApiError(err);

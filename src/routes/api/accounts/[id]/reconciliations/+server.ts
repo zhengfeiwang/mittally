@@ -4,9 +4,9 @@ import { handleApiError } from '$lib/server/http';
 import { listReconciliations } from '$lib/server/services/reconciliations';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = ({ params }) => {
+export const GET: RequestHandler = async ({ params }) => {
 	try {
-		return json({ reconciliations: listReconciliations(getDb(), params.id) });
+		return json({ reconciliations: await listReconciliations(await getDb(), params.id) });
 	} catch (err) {
 		return handleApiError(err);
 	}

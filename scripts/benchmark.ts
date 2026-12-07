@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { openDatabase } from '../src/lib/server/db/connection.ts';
+import { openRawSqlite } from '../src/lib/server/db/connection.ts';
+import { createSqliteClient } from '../src/lib/server/db/sqlite.ts';
 import {
 	getCategoryReport,
 	getMonthlyReport,
@@ -26,13 +27,16 @@ function percentile(values: number[], p: number): number {
 	return sorted[idx];
 }
 
-function measure(label: string, fn: () => void): { label: string; p50: number; p95: number } {
+async function measure(
+	label: string,
+	fn: () => Promise<unknown>
+): Promise<{ label: string; p50: number; p95: number }> {
 	// Warmup
-	fn();
+	await fn();
 	const times: number[] = [];
 	for (let i = 0; i < ITERATIONS; i++) {
 		const start = performance.now();
-		fn();
+		await fn();
 		times.push(performance.now() - start);
 	}
 	return {
@@ -42,10 +46,11 @@ function measure(label: string, fn: () => void): { label: string; p50: number; p
 	};
 }
 
-function main(): void {
+async function main(): Promise<void> {
 	const dir = mkdtempSync(path.join(tmpdir(), 'mittally-bench-'));
 	const dbPath = path.join(dir, 'bench.sqlite');
-	const db = openDatabase(dbPath);
+	const raw = openRawSqlite(dbPath);
+	const db = createSqliteClient(raw);
 
 	try {
 		const seedStart = performance.now();
@@ -56,33 +61,33 @@ function main(): void {
 		const categoryIds: string[] = [];
 		const payeeIds: string[] = [];
 
-		db.transaction(() => {
-			const insertAcc = db.prepare(
+		raw.transaction(() => {
+			const insertAcc = raw.prepare(
 				`INSERT INTO accounts (id, name, name_normalized, class, type, archived, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, ?, 0, ?, ?)`
 			);
-			const insertTxn = db.prepare(
+			const insertTxn = raw.prepare(
 				`INSERT INTO transactions
 				 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, ?, ?, NULL, 'cleared', NULL, 1, ?, ?)`
 			);
-			const insertLine = db.prepare(
+			const insertLine = raw.prepare(
 				`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
 				 VALUES (?, ?, 0, ?, ?, NULL)`
 			);
-			const insertTag = db.prepare(
+			const insertTag = raw.prepare(
 				`INSERT INTO tags (id, name, name_normalized, archived, created_at, updated_at)
 				 VALUES (?, ?, ?, 0, ?, ?)`
 			);
-			const insertCat = db.prepare(
+			const insertCat = raw.prepare(
 				`INSERT INTO categories (id, name, name_normalized, archived, created_at, updated_at)
 				 VALUES (?, ?, ?, 0, ?, ?)`
 			);
-			const insertPayee = db.prepare(
+			const insertPayee = raw.prepare(
 				`INSERT INTO payees (id, name, name_normalized, last_category_id, archived, created_at, updated_at)
 				 VALUES (?, ?, ?, NULL, 0, ?, ?)`
 			);
-			const insertLineTag = db.prepare(`INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?)`);
+			const insertLineTag = raw.prepare(`INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?)`);
 
 			for (let i = 0; i < ACCOUNT_COUNT; i++) {
 				const id = randomUUID();
@@ -140,7 +145,7 @@ function main(): void {
 		})();
 
 		// Refresh query planner stats
-		db.exec('ANALYZE;');
+		raw.exec('ANALYZE;');
 
 		const seedMs = (performance.now() - seedStart).toFixed(0);
 		console.log(
@@ -148,30 +153,30 @@ function main(): void {
 		);
 
 		const results = [
-			measure('listTransactions (all, page 50 + full summary)', () => {
-				listTransactions(db, { limit: 50 });
-			}),
-			measure('listTransactions (1yr + 2 tags ALL, page 50)', () => {
+			await measure('listTransactions (all, page 50 + full summary)', () =>
+				listTransactions(db, { limit: 50 })
+			),
+			await measure('listTransactions (1yr + 2 tags ALL, page 50)', () =>
 				listTransactions(db, {
 					dateFrom: '2026-01-01',
 					dateTo: '2026-12-31',
 					tagIds: [tagIds[0], tagIds[7]],
 					tagMode: 'all',
 					limit: 50
-				});
-			}),
-			measure('getOverviewReport (1yr)', () => {
-				getOverviewReport(db, { dateFrom: '2026-01-01', dateTo: '2026-12-31' });
-			}),
-			measure('getMonthlyReport (3yr)', () => {
-				getMonthlyReport(db, { dateFrom: '2024-01-01', dateTo: '2026-12-31' });
-			}),
-			measure('getCategoryReport (1yr)', () => {
-				getCategoryReport(db, { dateFrom: '2026-01-01', dateTo: '2026-12-31' });
-			}),
-			measure('getTagReport (1yr, all 200 tags)', () => {
-				getTagReport(db, { dateFrom: '2026-01-01', dateTo: '2026-12-31' });
-			})
+				})
+			),
+			await measure('getOverviewReport (1yr)', () =>
+				getOverviewReport(db, { dateFrom: '2026-01-01', dateTo: '2026-12-31' })
+			),
+			await measure('getMonthlyReport (3yr)', () =>
+				getMonthlyReport(db, { dateFrom: '2024-01-01', dateTo: '2026-12-31' })
+			),
+			await measure('getCategoryReport (1yr)', () =>
+				getCategoryReport(db, { dateFrom: '2026-01-01', dateTo: '2026-12-31' })
+			),
+			await measure('getTagReport (1yr, all 200 tags)', () =>
+				getTagReport(db, { dateFrom: '2026-01-01', dateTo: '2026-12-31' })
+			)
 		];
 
 		let failed = false;
@@ -185,13 +190,17 @@ function main(): void {
 
 		if (failed) {
 			console.error(`One or more queries exceeded the ${P95_TARGET_MS} ms p95 target.`);
-			process.exit(1);
+			process.exitCode = 1;
+		} else {
+			console.log(`All queries passed p95 < ${P95_TARGET_MS} ms target.`);
 		}
-		console.log(`All queries passed p95 < ${P95_TARGET_MS} ms target.`);
 	} finally {
-		db.close();
+		await db.close();
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
 
-main();
+main().catch((err) => {
+	console.error(err instanceof Error ? err.message : err);
+	process.exit(1);
+});

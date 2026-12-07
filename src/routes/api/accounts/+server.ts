@@ -14,9 +14,9 @@ const createAccountSchema = z.object({
 	openingBalance: z.string().optional()
 });
 
-export const GET: RequestHandler = () => {
+export const GET: RequestHandler = async () => {
 	try {
-		return json(listAccounts(getDb()));
+		return json(await listAccounts(await getDb()));
 	} catch (err) {
 		return handleApiError(err);
 	}
@@ -26,7 +26,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = createAccountSchema.parse(await parseJsonBody(request));
-		const account = createAccount(getDb(), body);
+		const account = await createAccount(await getDb(), body);
 		return json({ account }, { status: 201 });
 	} catch (err) {
 		return handleApiError(err);

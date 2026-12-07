@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
-import type { ReconcilePreview, ReconcileResult, ReconciliationRecord } from '../../types.ts';
+import type {
+	AccountSummary,
+	ReconcilePreview,
+	ReconcileResult,
+	ReconciliationRecord,
+	TransactionView
+} from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { isFutureDate, isValidDate, todayShanghai } from '../domain/dates.ts';
 import { formatFen, parseFen } from '../domain/money.ts';
 import { getAccount } from './accounts.ts';
@@ -38,48 +44,49 @@ function toRecord(row: ReconciliationRow): ReconciliationRecord {
 	};
 }
 
-export function listReconciliations(
-	db: Database.Database,
+export async function listReconciliations(
+	db: DbClient,
 	accountId: string
-): ReconciliationRecord[] {
-	const account = getAccount(db, accountId);
+): Promise<ReconciliationRecord[]> {
+	const account = await getAccount(db, accountId);
 	if (!account) throw new AppError('NOT_FOUND', 'Account not found');
 
-	const rows = db
-		.prepare(
-			`SELECT
-				r.id,
-				r.account_id,
-				r.date,
-				r.confirmed_balance,
-				r.adjustment_transaction_id,
-				t.amount AS adjustment_amount,
-				r.created_at
-			 FROM reconciliations r
-			 LEFT JOIN transactions t ON t.id = r.adjustment_transaction_id
-			 WHERE r.account_id = ?
-			 ORDER BY r.date DESC, r.created_at DESC`
-		)
-		.all(accountId) as ReconciliationRow[];
+	const rows = await db.query<ReconciliationRow>(
+		`SELECT
+			r.id,
+			r.account_id,
+			r.date,
+			r.confirmed_balance,
+			r.adjustment_transaction_id,
+			t.amount AS adjustment_amount,
+			r.created_at
+		 FROM reconciliations r
+		 LEFT JOIN transactions t ON t.id = r.adjustment_transaction_id
+		 WHERE r.account_id = ?
+		 ORDER BY r.date DESC, r.created_at DESC`,
+		[accountId]
+	);
 
 	return rows.map(toRecord);
 }
 
-export function getReconcilePreview(db: Database.Database, accountId: string): ReconcilePreview {
-	const account = getAccount(db, accountId);
+export async function getReconcilePreview(
+	db: DbClient,
+	accountId: string
+): Promise<ReconcilePreview> {
+	const account = await getAccount(db, accountId);
 	if (!account) throw new AppError('NOT_FOUND', 'Account not found');
 
-	const counts = db
-		.prepare(
-			`SELECT
-				COALESCE(SUM(CASE WHEN cleared = 'uncleared' THEN 1 ELSE 0 END), 0) AS uncleared_count,
-				COALESCE(SUM(CASE WHEN cleared = 'cleared' THEN 1 ELSE 0 END), 0) AS cleared_count
-			 FROM transactions
-			 WHERE account_id = ?`
-		)
-		.get(accountId) as { uncleared_count: number; cleared_count: number };
+	const counts = (await db.queryOne<{ uncleared_count: number; cleared_count: number }>(
+		`SELECT
+			COALESCE(SUM(CASE WHEN cleared = 'uncleared' THEN 1 ELSE 0 END), 0) AS uncleared_count,
+			COALESCE(SUM(CASE WHEN cleared = 'cleared' THEN 1 ELSE 0 END), 0) AS cleared_count
+		 FROM transactions
+		 WHERE account_id = ?`,
+		[accountId]
+	))!;
 
-	const history = listReconciliations(db, accountId);
+	const history = await listReconciliations(db, accountId);
 
 	return {
 		account,
@@ -93,46 +100,41 @@ export function getReconcilePreview(db: Database.Database, accountId: string): R
 /**
  * REC-02: Shortcut to mark all uncleared entries up to today as cleared.
  */
-export function clearThroughToday(
-	db: Database.Database,
+export async function clearThroughToday(
+	db: DbClient,
 	accountId: string,
 	now: Date = new Date()
-): { clearedCount: number; preview: ReconcilePreview } {
-	const account = getAccount(db, accountId);
+): Promise<{ clearedCount: number; preview: ReconcilePreview }> {
+	const account = await getAccount(db, accountId);
 	if (!account) throw new AppError('NOT_FOUND', 'Account not found');
 	if (account.archived) {
 		throw new AppError('VALIDATION', 'Reopen this archived account before reconciling');
 	}
 
 	const today = todayShanghai(now);
-	const res = db
-		.prepare(
-			`UPDATE transactions
-			 SET cleared = 'cleared', updated_at = ?
-			 WHERE account_id = ? AND cleared = 'uncleared' AND date <= ?`
-		)
-		.run(now.toISOString(), accountId, today);
+	const res = await db.execute(
+		`UPDATE transactions
+		 SET cleared = 'cleared', updated_at = ?
+		 WHERE account_id = ? AND cleared = 'uncleared' AND date <= ?`,
+		[now.toISOString(), accountId, today]
+	);
 
 	return {
-		clearedCount: res.changes,
-		preview: getReconcilePreview(db, accountId)
+		clearedCount: res.rowCount,
+		preview: await getReconcilePreview(db, accountId)
 	};
 }
 
 /**
  * REC-03..07: Reconcile an account against its actual balance.
- * - If actualBalance === clearedBalance: marks all Cleared entries Reconciled, no adjustment.
- * - If actualBalance !== clearedBalance: requires createAdjustment=true, posts a reconciled
- *   adjustment entry for the difference dated today (or supplied date <= today), then marks all
- *   Cleared entries Reconciled, atomically.
  */
-export function reconcileAccount(
-	db: Database.Database,
+export async function reconcileAccount(
+	db: DbClient,
 	accountId: string,
 	input: ReconcileInput,
 	now: Date = new Date()
-): ReconcileResult {
-	const account = getAccount(db, accountId);
+): Promise<ReconcileResult> {
+	const account = await getAccount(db, accountId);
 	if (!account) throw new AppError('NOT_FOUND', 'Account not found');
 	if (account.archived) {
 		throw new AppError('VALIDATION', 'Reopen this archived account before reconciling');
@@ -177,44 +179,46 @@ export function reconcileAccount(
 	let adjustmentTxnId: string | null = null;
 	let reconciledCount = 0;
 
-	db.transaction(() => {
+	await db.transaction(async (tx) => {
 		if (difference !== 0) {
 			adjustmentTxnId = randomUUID();
 			const lineId = randomUUID();
-			db.prepare(
+			await tx.execute(
 				`INSERT INTO transactions
 				 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, 'adjustment', NULL, NULL, 'reconciled', NULL, 1, ?, ?)`
-			).run(adjustmentTxnId, accountId, date, difference, ts, ts);
+				 VALUES (?, ?, ?, ?, 'adjustment', NULL, NULL, 'reconciled', NULL, 1, ?, ?)`,
+				[adjustmentTxnId, accountId, date, difference, ts, ts]
+			);
 
-			db.prepare(
+			await tx.execute(
 				`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-				 VALUES (?, ?, 0, ?, NULL, NULL)`
-			).run(lineId, adjustmentTxnId, difference);
+				 VALUES (?, ?, 0, ?, NULL, NULL)`,
+				[lineId, adjustmentTxnId, difference]
+			);
 		}
 
-		const updated = db
-			.prepare(
-				`UPDATE transactions
-				 SET cleared = 'reconciled', updated_at = ?
-				 WHERE account_id = ? AND cleared = 'cleared'`
-			)
-			.run(ts, accountId);
-		reconciledCount = updated.changes;
+		const updated = await tx.execute(
+			`UPDATE transactions
+			 SET cleared = 'reconciled', updated_at = ?
+			 WHERE account_id = ? AND cleared = 'cleared'`,
+			[ts, accountId]
+		);
+		reconciledCount = updated.rowCount;
 
-		db.prepare(
+		await tx.execute(
 			`INSERT INTO reconciliations (id, account_id, date, confirmed_balance, adjustment_transaction_id, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`
-		).run(recId, accountId, date, actualFen, adjustmentTxnId, ts);
-	})();
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			[recId, accountId, date, actualFen, adjustmentTxnId, ts]
+		);
+	});
 
-	const adjustment = adjustmentTxnId ? getTransaction(db, adjustmentTxnId) : null;
-	const reconciliation = listReconciliations(db, accountId).find((r) => r.id === recId)!;
+	const adjustment = adjustmentTxnId ? await getTransaction(db, adjustmentTxnId) : null;
+	const reconciliation = (await listReconciliations(db, accountId)).find((r) => r.id === recId)!;
 	return {
 		reconciliation,
 		reconciledCount,
 		adjustment,
-		account: getAccount(db, accountId)!
+		account: (await getAccount(db, accountId))!
 	};
 }
 
@@ -228,22 +232,21 @@ export interface AdjustBalanceInput {
 }
 
 export interface AdjustBalanceResult {
-	adjustment: ReturnType<typeof getTransaction>;
-	account: NonNullable<ReturnType<typeof getAccount>>;
+	adjustment: TransactionView | null;
+	account: AccountSummary;
 }
 
 /**
  * YNAB-style working balance edit: posts a cleared `adjustment` transaction for
  * `targetBalance - account.balance` (excluded from ordinary income/expense totals).
- * No-ops cleanly if the difference is 0.
  */
-export function adjustAccountBalance(
-	db: Database.Database,
+export async function adjustAccountBalance(
+	db: DbClient,
 	accountId: string,
 	input: AdjustBalanceInput,
 	now: Date = new Date()
-): AdjustBalanceResult {
-	const account = getAccount(db, accountId);
+): Promise<AdjustBalanceResult> {
+	const account = await getAccount(db, accountId);
 	if (!account) throw new AppError('NOT_FOUND', 'Account not found');
 	if (account.archived) {
 		throw new AppError('VALIDATION', 'Reopen this archived account before adjusting its balance');
@@ -278,21 +281,23 @@ export function adjustAccountBalance(
 	const adjustmentTxnId = randomUUID();
 	const lineId = randomUUID();
 
-	db.transaction(() => {
-		db.prepare(
+	await db.transaction(async (tx) => {
+		await tx.execute(
 			`INSERT INTO transactions
 			 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 'adjustment', NULL, ?, 'cleared', NULL, 1, ?, ?)`
-		).run(adjustmentTxnId, accountId, date, difference, notes, ts, ts);
+			 VALUES (?, ?, ?, ?, 'adjustment', NULL, ?, 'cleared', NULL, 1, ?, ?)`,
+			[adjustmentTxnId, accountId, date, difference, notes, ts, ts]
+		);
 
-		db.prepare(
+		await tx.execute(
 			`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-			 VALUES (?, ?, 0, ?, NULL, NULL)`
-		).run(lineId, adjustmentTxnId, difference);
-	})();
+			 VALUES (?, ?, 0, ?, NULL, NULL)`,
+			[lineId, adjustmentTxnId, difference]
+		);
+	});
 
 	return {
-		adjustment: getTransaction(db, adjustmentTxnId),
-		account: getAccount(db, accountId)!
+		adjustment: await getTransaction(db, adjustmentTxnId),
+		account: (await getAccount(db, accountId))!
 	};
 }

@@ -13,7 +13,7 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = clearedSchema.parse(await parseJsonBody(request));
-		const transaction = setTransactionCleared(getDb(), params.id, body.cleared);
+		const transaction = await setTransactionCleared(await getDb(), params.id, body.cleared);
 		return json({ transaction });
 	} catch (err) {
 		return handleApiError(err);

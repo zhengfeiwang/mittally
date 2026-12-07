@@ -15,7 +15,7 @@ export const PUT: RequestHandler = async ({ params, request }) => {
 		requireCsrfHeader(request);
 		const body = daySchema.parse(await parseJsonBody(request));
 		return json(
-			upsertCalendarDay(getDb(), {
+			await upsertCalendarDay(await getDb(), {
 				date: params.date,
 				dayType: body.dayType,
 				name: body.name,
@@ -27,10 +27,10 @@ export const PUT: RequestHandler = async ({ params, request }) => {
 	}
 };
 
-export const DELETE: RequestHandler = ({ params, request }) => {
+export const DELETE: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
-		return json(deleteCalendarDay(getDb(), params.date));
+		return json(await deleteCalendarDay(await getDb(), params.date));
 	} catch (err) {
 		return handleApiError(err);
 	}

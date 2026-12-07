@@ -1,4 +1,3 @@
-import type Database from 'better-sqlite3';
 import type {
 	ActivitySummary,
 	CategoryReport,
@@ -9,7 +8,7 @@ import type {
 	TagReport,
 	TagReportRow
 } from '../../types.ts';
-import { summarize } from '../domain/activity.ts';
+import type { DbClient } from '../db/client.ts';
 import { isValidDate, todayShanghai } from '../domain/dates.ts';
 import { listAccounts } from './accounts.ts';
 import { AppError } from './errors.ts';
@@ -103,29 +102,27 @@ function buildReportWhere(filter: ReportFilter): PreparedReportWhere {
 	};
 }
 
-function queryOrdinarySummary(
-	db: Database.Database,
+async function queryOrdinarySummary(
+	db: DbClient,
 	ordinarySql: string,
 	ordinaryParams: unknown[]
-): ActivitySummary {
-	const row = db
-		.prepare(
-			`SELECT
-				COUNT(l.id) AS line_count,
-				COUNT(DISTINCT l.transaction_id) AS txn_count,
-				COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
-				COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
-			 FROM transaction_lines l
-			 JOIN transactions t ON t.id = l.transaction_id
-			 WHERE ${ordinarySql}`
-		)
-		.get(...ordinaryParams) as {
+): Promise<ActivitySummary> {
+	const row = (await db.queryOne<{
 		line_count: number;
 		txn_count: number;
 		money_in: number;
 		money_out: number;
-	};
-	void summarize;
+	}>(
+		`SELECT
+			COUNT(l.id) AS line_count,
+			COUNT(DISTINCT l.transaction_id) AS txn_count,
+			COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
+			COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
+		 FROM transaction_lines l
+		 JOIN transactions t ON t.id = l.transaction_id
+		 WHERE ${ordinarySql}`,
+		ordinaryParams
+	))!;
 	return {
 		moneyIn: row.money_in,
 		moneyOut: row.money_out,
@@ -139,12 +136,12 @@ function queryOrdinarySummary(
  * RPT-01 & RPT-09: Account overview, ordinary activity for the selected range,
  * and reconciliation adjustments listed separately.
  */
-export function getOverviewReport(
-	db: Database.Database,
+export async function getOverviewReport(
+	db: DbClient,
 	filter: ReportFilter = {},
 	now: Date = new Date()
-): OverviewReport {
-	const { accounts, combinedBalance, includesArchived } = listAccounts(db);
+): Promise<OverviewReport> {
+	const { accounts, combinedBalance, includesArchived } = await listAccounts(db);
 
 	const effectiveFilter: ReportFilter = { ...filter };
 	if (!filter.dateFrom && !filter.dateTo) {
@@ -154,17 +151,16 @@ export function getOverviewReport(
 	}
 
 	const where = buildReportWhere(effectiveFilter);
-	const activity = queryOrdinarySummary(db, where.ordinarySql, where.ordinaryParams);
+	const activity = await queryOrdinarySummary(db, where.ordinarySql, where.ordinaryParams);
 
-	const adj = db
-		.prepare(
-			`SELECT
-				COALESCE(SUM(t.amount), 0) AS total,
-				COUNT(*) AS count
-			 FROM transactions t
-			 WHERE t.kind = 'adjustment' AND ${where.headerSql}`
-		)
-		.get(...where.headerParams) as { total: number; count: number };
+	const adj = (await db.queryOne<{ total: number; count: number }>(
+		`SELECT
+			COALESCE(SUM(t.amount), 0) AS total,
+			COUNT(*) AS count
+		 FROM transactions t
+		 WHERE t.kind = 'adjustment' AND ${where.headerSql}`,
+		where.headerParams
+	))!;
 
 	return {
 		accounts,
@@ -179,31 +175,33 @@ export function getOverviewReport(
 }
 
 /**
- * RPT-02: Monthly activity grouped by YYYY-MM (portable SUBSTR SQL), excluding transfers/openings/adjustments.
+ * RPT-02: Monthly activity grouped by YYYY-MM (portable SUBSTR SQL).
  */
-export function getMonthlyReport(db: Database.Database, filter: ReportFilter = {}): MonthlyReport {
+export async function getMonthlyReport(
+	db: DbClient,
+	filter: ReportFilter = {}
+): Promise<MonthlyReport> {
 	const where = buildReportWhere(filter);
-	const rows = db
-		.prepare(
-			`SELECT
-				SUBSTR(t.date, 1, 7) AS month,
-				COUNT(l.id) AS line_count,
-				COUNT(DISTINCT l.transaction_id) AS txn_count,
-				COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
-				COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
-			 FROM transaction_lines l
-			 JOIN transactions t ON t.id = l.transaction_id
-			 WHERE ${where.ordinarySql}
-			 GROUP BY SUBSTR(t.date, 1, 7)
-			 ORDER BY month DESC`
-		)
-		.all(...where.ordinaryParams) as {
+	const rows = await db.query<{
 		month: string;
 		line_count: number;
 		txn_count: number;
 		money_in: number;
 		money_out: number;
-	}[];
+	}>(
+		`SELECT
+			SUBSTR(t.date, 1, 7) AS month,
+			COUNT(l.id) AS line_count,
+			COUNT(DISTINCT l.transaction_id) AS txn_count,
+			COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
+			COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
+		 FROM transaction_lines l
+		 JOIN transactions t ON t.id = l.transaction_id
+		 WHERE ${where.ordinarySql}
+		 GROUP BY SUBSTR(t.date, 1, 7)
+		 ORDER BY month DESC`,
+		where.ordinaryParams
+	);
 
 	const mapped: MonthlyReportRow[] = rows.map((r) => ({
 		month: r.month,
@@ -216,37 +214,20 @@ export function getMonthlyReport(db: Database.Database, filter: ReportFilter = {
 		}
 	}));
 
-	const total = queryOrdinarySummary(db, where.ordinarySql, where.ordinaryParams);
+	const total = await queryOrdinarySummary(db, where.ordinarySql, where.ordinaryParams);
 	return { rows: mapped, total };
 }
 
 /**
  * RPT-03: Category summary (including Uncategorized), aggregating lines so split receipts
- * contribute accurately to each category. Category nets sum to the all-ordinary net.
+ * contribute accurately to each category.
  */
-export function getCategoryReport(
-	db: Database.Database,
+export async function getCategoryReport(
+	db: DbClient,
 	filter: ReportFilter = {}
-): CategoryReport {
+): Promise<CategoryReport> {
 	const where = buildReportWhere(filter);
-	const rows = db
-		.prepare(
-			`SELECT
-				l.category_id AS category_id,
-				c.name AS category_name,
-				COALESCE(c.archived, 0) AS archived,
-				COUNT(l.id) AS line_count,
-				COUNT(DISTINCT l.transaction_id) AS txn_count,
-				COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
-				COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
-			 FROM transaction_lines l
-			 JOIN transactions t ON t.id = l.transaction_id
-			 LEFT JOIN categories c ON c.id = l.category_id
-			 WHERE ${where.ordinarySql}
-			 GROUP BY l.category_id, c.name, c.archived
-			 ORDER BY (l.category_id IS NULL) ASC, money_out DESC, COALESCE(c.name, '') ASC`
-		)
-		.all(...where.ordinaryParams) as {
+	const rows = await db.query<{
 		category_id: string | null;
 		category_name: string | null;
 		archived: number;
@@ -254,7 +235,23 @@ export function getCategoryReport(
 		txn_count: number;
 		money_in: number;
 		money_out: number;
-	}[];
+	}>(
+		`SELECT
+			l.category_id AS category_id,
+			c.name AS category_name,
+			COALESCE(c.archived, 0) AS archived,
+			COUNT(l.id) AS line_count,
+			COUNT(DISTINCT l.transaction_id) AS txn_count,
+			COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
+			COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
+		 FROM transaction_lines l
+		 JOIN transactions t ON t.id = l.transaction_id
+		 LEFT JOIN categories c ON c.id = l.category_id
+		 WHERE ${where.ordinarySql}
+		 GROUP BY l.category_id, c.name, c.archived
+		 ORDER BY (l.category_id IS NULL) ASC, money_out DESC, COALESCE(c.name, '') ASC`,
+		where.ordinaryParams
+	);
 
 	const mapped: CategoryReportRow[] = rows.map((r) => ({
 		categoryId: r.category_id,
@@ -269,19 +266,16 @@ export function getCategoryReport(
 		}
 	}));
 
-	const total = queryOrdinarySummary(db, where.ordinarySql, where.ordinaryParams);
+	const total = await queryOrdinarySummary(db, where.ordinarySql, where.ordinaryParams);
 	return { rows: mapped, total };
 }
 
 /**
- * RPT-04: Tag summary over custom dates/accounts.
- * Per-tag rows show each tag's matching ordinary lines (non-additive due to overlap).
- * `combinedSummary` queries the deduplicated union/intersection of selected tags (or all matching
- * ordinary lines when no tags are selected) — never by summing per-tag nets (§6.4).
+ * RPT-04: Tag summary over custom dates/accounts with deduplicated combinedSummary.
  */
-export function getTagReport(db: Database.Database, filter: ReportFilter = {}): TagReport {
+export async function getTagReport(db: DbClient, filter: ReportFilter = {}): Promise<TagReport> {
 	const where = buildReportWhere(filter);
-	const combinedSummary = queryOrdinarySummary(db, where.ordinarySql, where.ordinaryParams);
+	const combinedSummary = await queryOrdinarySummary(db, where.ordinarySql, where.ordinaryParams);
 
 	const tagConditions = ["t.kind = 'ordinary'", where.headerSql];
 	const tagParams = [...where.headerParams];
@@ -291,25 +285,7 @@ export function getTagReport(db: Database.Database, filter: ReportFilter = {}): 
 		tagParams.push(...where.tagIds);
 	}
 
-	const rows = db
-		.prepare(
-			`SELECT
-				tg.id AS tag_id,
-				tg.name AS tag_name,
-				tg.archived AS archived,
-				COUNT(l.id) AS line_count,
-				COUNT(DISTINCT l.transaction_id) AS txn_count,
-				COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
-				COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
-			 FROM line_tags lt
-			 JOIN tags tg ON tg.id = lt.tag_id
-			 JOIN transaction_lines l ON l.id = lt.line_id
-			 JOIN transactions t ON t.id = l.transaction_id
-			 WHERE ${tagConditions.join(' AND ')}
-			 GROUP BY tg.id, tg.name, tg.archived
-			 ORDER BY money_out DESC, tg.name_normalized ASC`
-		)
-		.all(...tagParams) as {
+	const rows = await db.query<{
 		tag_id: string;
 		tag_name: string;
 		archived: number;
@@ -317,7 +293,24 @@ export function getTagReport(db: Database.Database, filter: ReportFilter = {}): 
 		txn_count: number;
 		money_in: number;
 		money_out: number;
-	}[];
+	}>(
+		`SELECT
+			tg.id AS tag_id,
+			tg.name AS tag_name,
+			tg.archived AS archived,
+			COUNT(l.id) AS line_count,
+			COUNT(DISTINCT l.transaction_id) AS txn_count,
+			COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
+			COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
+		 FROM line_tags lt
+		 JOIN tags tg ON tg.id = lt.tag_id
+		 JOIN transaction_lines l ON l.id = lt.line_id
+		 JOIN transactions t ON t.id = l.transaction_id
+		 WHERE ${tagConditions.join(' AND ')}
+		 GROUP BY tg.id, tg.name, tg.archived, tg.name_normalized
+		 ORDER BY money_out DESC, tg.name_normalized ASC`,
+		tagParams
+	);
 
 	const mapped: TagReportRow[] = rows.map((r) => ({
 		tagId: r.tag_id,

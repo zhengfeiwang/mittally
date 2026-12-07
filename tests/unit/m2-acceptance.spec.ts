@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type Database from 'better-sqlite3';
+import type { DbClient } from '$lib/server/db/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '$lib/server/db/connection';
 import {
@@ -59,21 +59,21 @@ import {
 const NOW = new Date('2026-09-25T04:00:00Z'); // 2026-09-25 12:00 Asia/Shanghai
 
 let dir: string;
-let db: Database.Database;
+let db: DbClient;
 
 beforeEach(() => {
 	dir = mkdtempSync(path.join(tmpdir(), 'mittally-m2-'));
 	db = openDatabase(path.join(dir, 'test.sqlite'));
 });
 
-afterEach(() => {
-	db.close();
+afterEach(async () => {
+	await db.close();
 	rmSync(dir, { recursive: true, force: true });
 });
 
 /** Builds PRD §10 Fixture A through the real service layer. */
-function buildFixtureA() {
-	const checking = createAccount(
+async function buildFixtureA() {
+	const checking = await createAccount(
 		db,
 		{
 			name: 'Checking',
@@ -84,7 +84,7 @@ function buildFixtureA() {
 		},
 		NOW
 	);
-	const savings = createAccount(
+	const savings = await createAccount(
 		db,
 		{
 			name: 'Savings',
@@ -96,7 +96,7 @@ function buildFixtureA() {
 		NOW
 	);
 
-	const salary = createTransaction(
+	const salary = await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -107,7 +107,7 @@ function buildFixtureA() {
 		},
 		NOW
 	);
-	const hotel = createTransaction(
+	const hotel = await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -119,7 +119,7 @@ function buildFixtureA() {
 		},
 		NOW
 	);
-	const meal = createTransaction(
+	const meal = await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -131,7 +131,7 @@ function buildFixtureA() {
 		},
 		NOW
 	);
-	const refund = createTransaction(
+	const refund = await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -143,7 +143,7 @@ function buildFixtureA() {
 		},
 		NOW
 	);
-	const supplies = createTransaction(
+	const supplies = await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -155,7 +155,7 @@ function buildFixtureA() {
 		},
 		NOW
 	);
-	const transfer = createTransfer(
+	const transfer = await createTransfer(
 		db,
 		{
 			fromAccountId: checking.id,
@@ -167,7 +167,7 @@ function buildFixtureA() {
 		NOW
 	);
 
-	const tags = listTags(db);
+	const tags = await listTags(db);
 	const tripTag = tags.find((t) => t.name === 'Trip2026')!;
 	const reimbTag = tags.find((t) => t.name === 'Reimbursable')!;
 
@@ -175,8 +175,8 @@ function buildFixtureA() {
 }
 
 /** Builds PRD §10 Fixture B (excluding B6 reconciliation, which lands in M3). */
-function buildFixtureB() {
-	const debit = createAccount(
+async function buildFixtureB() {
+	const debit = await createAccount(
 		db,
 		{
 			name: 'Debit Card',
@@ -187,7 +187,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const credit = createAccount(
+	const credit = await createAccount(
 		db,
 		{
 			name: 'Credit Card',
@@ -199,11 +199,11 @@ function buildFixtureB() {
 		NOW
 	);
 
-	const groceries = createCategory(db, 'Groceries', NOW);
-	const household = createCategory(db, 'Household', NOW);
-	const dining = createCategory(db, 'Dining', NOW);
+	const groceries = await createCategory(db, 'Groceries', NOW);
+	const household = await createCategory(db, 'Household', NOW);
+	const dining = await createCategory(db, 'Dining', NOW);
 
-	const b1 = createTransaction(
+	const b1 = await createTransaction(
 		db,
 		{
 			accountId: credit.id,
@@ -218,7 +218,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const b2 = createTransaction(
+	const b2 = await createTransaction(
 		db,
 		{
 			accountId: debit.id,
@@ -231,7 +231,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const b3 = createTransaction(
+	const b3 = await createTransaction(
 		db,
 		{
 			accountId: credit.id,
@@ -244,7 +244,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const b4 = createTransfer(
+	const b4 = await createTransfer(
 		db,
 		{
 			fromAccountId: debit.id,
@@ -254,7 +254,7 @@ function buildFixtureB() {
 		},
 		NOW
 	);
-	const b5 = createTransaction(
+	const b5 = await createTransaction(
 		db,
 		{
 			accountId: credit.id,
@@ -275,7 +275,7 @@ function buildFixtureB() {
 		NOW
 	);
 
-	const tags = listTags(db);
+	const tags = await listTags(db);
 	const movingTag = tags.find((t) => t.name === 'Moving')!;
 	const reimbTag = tags.find((t) => t.name === 'Reimbursable')!;
 
@@ -283,46 +283,50 @@ function buildFixtureB() {
 }
 
 describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
-	it('verifies Fixture A balances and all 6 expected summary rows verbatim', () => {
-		const fx = buildFixtureA();
-		const { accounts, combinedBalance } = listAccounts(db);
+	it('verifies Fixture A balances and all 6 expected summary rows verbatim', async () => {
+		const fx = await buildFixtureA();
+		const { accounts, combinedBalance } = await listAccounts(db);
 		const byName = new Map(accounts.map((a) => [a.name, a.balance]));
 		expect(byName.get('Checking')).toBe(EXPECTED_BALANCES.checking);
 		expect(byName.get('Savings')).toBe(EXPECTED_BALANCES.savings);
 		expect(combinedBalance).toBe(EXPECTED_BALANCES.combined);
 
-		expect(listTransactions(db).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
-		expect(getTagDetail(db, fx.tripTag.id).summary).toEqual(EXPECTED_SUMMARIES.trip2026);
-		expect(getTagDetail(db, fx.reimbTag.id).summary).toEqual(EXPECTED_SUMMARIES.reimbursable);
+		expect((await listTransactions(db)).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
+		expect((await getTagDetail(db, fx.tripTag.id)).summary).toEqual(EXPECTED_SUMMARIES.trip2026);
+		expect((await getTagDetail(db, fx.reimbTag.id)).summary).toEqual(
+			EXPECTED_SUMMARIES.reimbursable
+		);
 		expect(
-			listTransactions(db, { tagIds: [fx.tripTag.id, fx.reimbTag.id], tagMode: 'any' }).summary
+			(await listTransactions(db, { tagIds: [fx.tripTag.id, fx.reimbTag.id], tagMode: 'any' }))
+				.summary
 		).toEqual(EXPECTED_SUMMARIES.anyTrip2026Reimbursable);
 		expect(
-			listTransactions(db, { tagIds: [fx.tripTag.id, fx.reimbTag.id], tagMode: 'all' }).summary
+			(await listTransactions(db, { tagIds: [fx.tripTag.id, fx.reimbTag.id], tagMode: 'all' }))
+				.summary
 		).toEqual(EXPECTED_SUMMARIES.allTrip2026Reimbursable);
-		expect(getTagDetail(db, fx.tripTag.id, { accountId: fx.savings.id }).summary).toEqual(
+		expect((await getTagDetail(db, fx.tripTag.id, { accountId: fx.savings.id })).summary).toEqual(
 			EXPECTED_SUMMARIES.trip2026SavingsOnly
 		);
 		// Savings register still finds its tagged transfer even though ordinary summary is 0
-		expect(getTagDetail(db, fx.tripTag.id, { accountId: fx.savings.id }).transactions).toHaveLength(
-			1
-		);
+		expect(
+			(await getTagDetail(db, fx.tripTag.id, { accountId: fx.savings.id })).transactions
+		).toHaveLength(1);
 	});
 
-	it('Check 1 & 2: tag identity, case-insensitive match, no substring or #note matches', () => {
-		const fx = buildFixtureA();
+	it('Check 1 & 2: tag identity, case-insensitive match, no substring or #note matches', async () => {
+		const fx = await buildFixtureA();
 		// Adding Trip2026 again to Hotel keeps one membership
-		bulkUpdateTags(db, { transactionIds: [fx.hotel.id], addTagIds: [fx.tripTag.id] });
-		expect(getTransaction(db, fx.hotel.id)!.lines[0].tags).toHaveLength(1);
-		expect(getTagDetail(db, fx.tripTag.id).summary).toEqual(EXPECTED_SUMMARIES.trip2026);
+		await bulkUpdateTags(db, { transactionIds: [fx.hotel.id], addTagIds: [fx.tripTag.id] });
+		expect((await getTransaction(db, fx.hotel.id))!.lines[0].tags).toHaveLength(1);
+		expect((await getTagDetail(db, fx.tripTag.id)).summary).toEqual(EXPECTED_SUMMARIES.trip2026);
 
 		// Creating trip2026 selects existing tag
-		const found = findOrCreateTag(db, 'trip2026', NOW);
+		const found = await findOrCreateTag(db, 'trip2026', NOW);
 		expect(found.created).toBe(false);
 		expect(found.tag.id).toBe(fx.tripTag.id);
 
 		// Separate Trip20260 tag and #Trip2026 in untagged note do not match Trip2026
-		createTransaction(
+		await createTransaction(
 			db,
 			{
 				accountId: fx.checking.id,
@@ -334,7 +338,7 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 			},
 			NOW
 		);
-		createTransaction(
+		await createTransaction(
 			db,
 			{
 				accountId: fx.checking.id,
@@ -346,15 +350,17 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 			},
 			NOW
 		);
-		expect(getTagDetail(db, fx.tripTag.id).summary).toEqual(EXPECTED_SUMMARIES.trip2026);
+		expect((await getTagDetail(db, fx.tripTag.id)).summary).toEqual(EXPECTED_SUMMARIES.trip2026);
 	});
 
-	it('Check 3: empty tag selection vs Untagged filter (mutually exclusive)', () => {
-		const fx = buildFixtureA();
-		expect(listTransactions(db, { tagIds: [] }).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
+	it('Check 3: empty tag selection vs Untagged filter (mutually exclusive)', async () => {
+		const fx = await buildFixtureA();
+		expect((await listTransactions(db, { tagIds: [] })).summary).toEqual(
+			EXPECTED_SUMMARIES.allOrdinary
+		);
 
 		// Only Salary (+500) is untagged ordinary activity
-		const untagged = listTransactions(db, { untagged: true });
+		const untagged = await listTransactions(db, { untagged: true });
 		expect(untagged.summary).toEqual({
 			count: 1,
 			transactionCount: 1,
@@ -364,26 +370,26 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 		});
 
 		// Combining untagged + tagIds is rejected
-		expect(() => listTransactions(db, { untagged: true, tagIds: [fx.tripTag.id] })).toThrow(
+		await expect(listTransactions(db, { untagged: true, tagIds: [fx.tripTag.id] })).rejects.toThrow(
 			AppError
 		);
 	});
 
-	it('Check 4: rename, archive, restore tag without altering memberships or totals', () => {
-		const fx = buildFixtureA();
-		const renamed = renameTag(db, fx.tripTag.id, 'Summer Trip', NOW);
+	it('Check 4: rename, archive, restore tag without altering memberships or totals', async () => {
+		const fx = await buildFixtureA();
+		const renamed = await renameTag(db, fx.tripTag.id, 'Summer Trip', NOW);
 		expect(renamed.id).toBe(fx.tripTag.id);
 		expect(renamed.name).toBe('Summer Trip');
 
 		// Cannot rename onto another existing tag
-		expect(() => renameTag(db, fx.tripTag.id, 'reimbursable', NOW)).toThrow(AppError);
+		await expect(renameTag(db, fx.tripTag.id, 'reimbursable', NOW)).rejects.toThrow(AppError);
 		// Cannot delete used tag
-		expect(() => deleteTag(db, fx.tripTag.id)).toThrow(AppError);
+		await expect(deleteTag(db, fx.tripTag.id)).rejects.toThrow(AppError);
 
-		archiveTag(db, fx.tripTag.id, NOW);
-		expect(getTagDetail(db, fx.tripTag.id).summary).toEqual(EXPECTED_SUMMARIES.trip2026);
+		await archiveTag(db, fx.tripTag.id, NOW);
+		expect((await getTagDetail(db, fx.tripTag.id)).summary).toEqual(EXPECTED_SUMMARIES.trip2026);
 		// Archived tag cannot be assigned to new entries
-		expect(() =>
+		await expect(
 			createTransaction(
 				db,
 				{
@@ -395,10 +401,10 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 				},
 				NOW
 			)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 
-		restoreTag(db, fx.tripTag.id, NOW);
-		expect(() =>
+		await restoreTag(db, fx.tripTag.id, NOW);
+		await expect(
 			createTransaction(
 				db,
 				{
@@ -410,13 +416,13 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 				},
 				NOW
 			)
-		).not.toThrow();
+		).resolves.toBeDefined();
 	});
 
-	it('Check 5 & 6: edit amount and remove tag membership update balances and totals accurately', () => {
-		const fx = buildFixtureA();
+	it('Check 5 & 6: edit amount and remove tag membership update balances and totals accurately', async () => {
+		const fx = await buildFixtureA();
 		// Check 5: change Hotel to -100.00
-		updateTransaction(
+		await updateTransaction(
 			db,
 			fx.hotel.id,
 			{
@@ -430,13 +436,13 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 			fx.hotel.version,
 			NOW
 		);
-		const checkingAfter = listAccounts(db).accounts.find((a) => a.id === fx.checking.id)!;
+		const checkingAfter = (await listAccounts(db)).accounts.find((a) => a.id === fx.checking.id)!;
 		expect(checkingAfter.balance).toBe(115_000);
-		expect(getTagDetail(db, fx.tripTag.id).summary.net).toBe(-11_000);
+		expect((await getTagDetail(db, fx.tripTag.id)).summary.net).toBe(-11_000);
 
 		// Check 6 (restore hotel to -120 first, then remove Trip2026 from meal)
-		const h2 = getTransaction(db, fx.hotel.id)!;
-		updateTransaction(
+		const h2 = (await getTransaction(db, fx.hotel.id))!;
+		await updateTransaction(
 			db,
 			h2.id,
 			{
@@ -450,21 +456,25 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 			h2.version,
 			NOW
 		);
-		bulkUpdateTags(db, { transactionIds: [fx.meal.id], removeTagIds: [fx.tripTag.id] });
-		expect(getTagDetail(db, fx.tripTag.id).summary.net).toBe(-10_000);
+		await bulkUpdateTags(db, { transactionIds: [fx.meal.id], removeTagIds: [fx.tripTag.id] });
+		expect((await getTagDetail(db, fx.tripTag.id)).summary.net).toBe(-10_000);
 		expect(
-			listTransactions(db, { tagIds: [fx.tripTag.id, fx.reimbTag.id], tagMode: 'any' }).summary.net
+			(await listTransactions(db, { tagIds: [fx.tripTag.id, fx.reimbTag.id], tagMode: 'any' }))
+				.summary.net
 		).toBe(-17_000);
 		expect(
-			listTransactions(db, { tagIds: [fx.tripTag.id, fx.reimbTag.id], tagMode: 'all' }).summary.net
+			(await listTransactions(db, { tagIds: [fx.tripTag.id, fx.reimbTag.id], tagMode: 'all' }))
+				.summary.net
 		).toBe(0);
-		expect(listAccounts(db).accounts.find((a) => a.id === fx.checking.id)!.balance).toBe(113_000);
+		expect((await listAccounts(db)).accounts.find((a) => a.id === fx.checking.id)!.balance).toBe(
+			113_000
+		);
 	});
 
-	it('Check 7: two distinct equal-amount tagged purchases both count', () => {
-		const fx = buildFixtureA();
-		const tag = findOrCreateTag(db, 'Coffee', NOW).tag;
-		createTransaction(
+	it('Check 7: two distinct equal-amount tagged purchases both count', async () => {
+		const fx = await buildFixtureA();
+		const tag = (await findOrCreateTag(db, 'Coffee', NOW)).tag;
+		await createTransaction(
 			db,
 			{
 				accountId: fx.checking.id,
@@ -475,7 +485,7 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 			},
 			NOW
 		);
-		createTransaction(
+		await createTransaction(
 			db,
 			{
 				accountId: fx.checking.id,
@@ -486,7 +496,7 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 			},
 			NOW
 		);
-		expect(getTagDetail(db, tag.id).summary).toEqual({
+		expect((await getTagDetail(db, tag.id)).summary).toEqual({
 			count: 2,
 			transactionCount: 2,
 			moneyIn: 0,
@@ -495,11 +505,11 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 		});
 	});
 
-	it('Check 8 & 9: transfer edit, failure-injection atomicity, bulk tag mirroring, and delete', () => {
-		const fx = buildFixtureA();
+	it('Check 8 & 9: transfer edit, failure-injection atomicity, bulk tag mirroring, and delete', async () => {
+		const fx = await buildFixtureA();
 
 		// Inject failure between updating both transfer sides → neither side changes
-		expect(() =>
+		await expect(
 			updateTransfer(
 				db,
 				fx.transfer.transferId,
@@ -518,11 +528,11 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 					}
 				}
 			)
-		).toThrow('simulated disk failure');
-		expect(getTransfer(db, fx.transfer.transferId)!.amount).toBe(20_000);
+		).rejects.toThrow('simulated disk failure');
+		expect((await getTransfer(db, fx.transfer.transferId))!.amount).toBe(20_000);
 
 		// Valid edit to 250.00 updates both sides; combined balance and ordinary activity unchanged
-		const updated = updateTransfer(
+		const updated = await updateTransfer(
 			db,
 			fx.transfer.transferId,
 			{
@@ -536,49 +546,53 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 			NOW
 		);
 		expect(updated.amount).toBe(25_000);
-		expect(listAccounts(db).combinedBalance).toBe(EXPECTED_BALANCES.combined);
-		expect(listTransactions(db).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
+		expect((await listAccounts(db)).combinedBalance).toBe(EXPECTED_BALANCES.combined);
+		expect((await listTransactions(db)).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
 
 		// Bulk-tagging one side of a transfer mirrors to both sides (TAG-07)
-		bulkUpdateTags(db, {
+		await bulkUpdateTags(db, {
 			transactionIds: [updated.fromTransactionId],
 			addTagIds: [fx.reimbTag.id]
 		});
-		const fromTxn = getTransaction(db, updated.fromTransactionId)!;
-		const toTxn = getTransaction(db, updated.toTransactionId)!;
+		const fromTxn = (await getTransaction(db, updated.fromTransactionId))!;
+		const toTxn = (await getTransaction(db, updated.toTransactionId))!;
 		expect(fromTxn.lines[0].tags.map((t) => t.id)).toEqual(toTxn.lines[0].tags.map((t) => t.id));
 
 		// Deleting transfer removes both sides; balances adjust, ordinary activity unchanged
-		deleteTransfer(db, fx.transfer.transferId);
-		expect(getTransfer(db, fx.transfer.transferId)).toBeNull();
-		expect(listAccounts(db).accounts.find((a) => a.id === fx.checking.id)!.balance).toBe(133_000);
-		expect(listAccounts(db).accounts.find((a) => a.id === fx.savings.id)!.balance).toBe(20_000);
-		expect(listTransactions(db).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
+		await deleteTransfer(db, fx.transfer.transferId);
+		expect(await getTransfer(db, fx.transfer.transferId)).toBeNull();
+		expect((await listAccounts(db)).accounts.find((a) => a.id === fx.checking.id)!.balance).toBe(
+			133_000
+		);
+		expect((await listAccounts(db)).accounts.find((a) => a.id === fx.savings.id)!.balance).toBe(
+			20_000
+		);
+		expect((await listTransactions(db)).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
 	});
 
-	it('Check 10 & 11 & 12: credit card payment, inclusive date bounds, and archiving history', () => {
-		const fx = buildFixtureA();
+	it('Check 10 & 11 & 12: credit card payment, inclusive date bounds, and archiving history', async () => {
+		const fx = await buildFixtureA();
 		// Check 10: Credit card purchase -50.00 + payment 50.00 from Checking
-		const card = createAccount(
+		const card = await createAccount(
 			db,
 			{ name: 'Card', class: 'credit', type: 'credit_card', openingDate: '2026-08-01' },
 			NOW
 		);
-		createTransaction(
+		await createTransaction(
 			db,
 			{ accountId: card.id, date: '2026-08-19', direction: 'out', amount: '50.00' },
 			NOW
 		);
-		createTransfer(
+		await createTransfer(
 			db,
 			{ fromAccountId: fx.checking.id, toAccountId: card.id, date: '2026-08-20', amount: '50.00' },
 			NOW
 		);
-		expect(listAccounts(db).accounts.find((a) => a.id === card.id)!.balance).toBe(0);
-		expect(listTransactions(db, { accountId: card.id }).summary.moneyOut).toBe(5_000);
+		expect((await listAccounts(db)).accounts.find((a) => a.id === card.id)!.balance).toBe(0);
+		expect((await listTransactions(db, { accountId: card.id })).summary.moneyOut).toBe(5_000);
 
 		// Check 11: inclusive start/end bounds
-		const bounded = listTransactions(db, { dateFrom: '2026-08-10', dateTo: '2026-08-12' });
+		const bounded = await listTransactions(db, { dateFrom: '2026-08-10', dateTo: '2026-08-12' });
 		expect(bounded.summary).toEqual({
 			count: 2,
 			transactionCount: 2,
@@ -588,35 +602,35 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 		});
 
 		// Check 12: archive account & category — historical totals & combined balance do not shrink
-		const combinedBefore = listAccounts(db).combinedBalance;
-		const { warning } = archiveAccount(db, fx.savings.id, NOW);
+		const combinedBefore = (await listAccounts(db)).combinedBalance;
+		const { warning } = await archiveAccount(db, fx.savings.id, NOW);
 		expect(warning).toContain('nonzero balance');
-		expect(listAccounts(db).combinedBalance).toBe(combinedBefore);
+		expect((await listAccounts(db)).combinedBalance).toBe(combinedBefore);
 		// Archived account rejects edits until reopened (ACC-07)
-		expect(() =>
+		await expect(
 			createTransaction(
 				db,
 				{ accountId: fx.savings.id, date: '2026-08-20', direction: 'in', amount: '10.00' },
 				NOW
 			)
-		).toThrow(AppError);
-		restoreAccount(db, fx.savings.id, NOW);
+		).rejects.toThrow(AppError);
+		await restoreAccount(db, fx.savings.id, NOW);
 
 		// Unused account & category can be deleted; used cannot
-		const unusedAcc = createAccount(db, { name: 'Temp', class: 'cash', type: 'wallet' }, NOW);
-		expect(() => deleteAccount(db, unusedAcc.id)).not.toThrow();
-		expect(() => deleteAccount(db, fx.checking.id)).toThrow(AppError);
+		const unusedAcc = await createAccount(db, { name: 'Temp', class: 'cash', type: 'wallet' }, NOW);
+		await expect(deleteAccount(db, unusedAcc.id)).resolves.toBeUndefined();
+		await expect(deleteAccount(db, fx.checking.id)).rejects.toThrow(AppError);
 
-		const cat = createCategory(db, 'Travel', NOW);
-		renameCategory(db, cat.id, 'Trips', NOW);
-		archiveCategory(db, cat.id, NOW);
-		expect(() => deleteCategory(db, cat.id)).not.toThrow();
+		const cat = await createCategory(db, 'Travel', NOW);
+		await renameCategory(db, cat.id, 'Trips', NOW);
+		await archiveCategory(db, cat.id, NOW);
+		await expect(deleteCategory(db, cat.id)).resolves.toBeUndefined();
 	});
 
-	it('supports opening-balance updates, stale-edit 409 CONFLICT, and idempotent creates', () => {
-		const fx = buildFixtureA();
+	it('supports opening-balance updates, stale-edit 409 CONFLICT, and idempotent creates', async () => {
+		const fx = await buildFixtureA();
 		// Opening balance edit
-		const updatedAcc = updateOpeningBalance(
+		const updatedAcc = await updateOpeningBalance(
 			db,
 			fx.checking.id,
 			{ openingDate: '2026-08-01', openingBalance: '1100.00' },
@@ -625,7 +639,7 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 		expect(updatedAcc.balance).toBe(123_000);
 
 		// Stale-edit 409 CONFLICT with current record
-		updateTransaction(
+		await updateTransaction(
 			db,
 			fx.hotel.id,
 			{
@@ -640,7 +654,7 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 			NOW
 		);
 		try {
-			updateTransaction(
+			await updateTransaction(
 				db,
 				fx.hotel.id,
 				{
@@ -665,16 +679,16 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 
 		// Idempotent create replays exact response without double-writing
 		const key = 'idem-test-key-1';
-		const first = runIdempotent(db, key, 201, () =>
+		const first = await runIdempotent(db, key, 201, (tx) =>
 			createTransaction(
-				db,
+				tx,
 				{ accountId: fx.checking.id, date: '2026-08-21', direction: 'out', amount: '9.99' },
 				NOW
 			)
 		);
-		const second = runIdempotent(db, key, 201, () =>
+		const second = await runIdempotent(db, key, 201, (tx) =>
 			createTransaction(
-				db,
+				tx,
 				{ accountId: fx.checking.id, date: '2026-08-21', direction: 'out', amount: '9.99' },
 				NOW
 			)
@@ -684,46 +698,50 @@ describe('PRD §10 Acceptance Checks 1–12 (Fixture A)', () => {
 		expect(second.body.id).toBe(first.body.id);
 
 		// Delete ordinary transaction removes it cleanly
-		deleteTransaction(db, first.body.id);
-		expect(getTransaction(db, first.body.id)).toBeNull();
+		await deleteTransaction(db, first.body.id);
+		expect(await getTransaction(db, first.body.id)).toBeNull();
 	});
 });
 
 describe('PRD §10 Acceptance Checks 18–22 (Fixture B: splits, per-line tags, credit, payees)', () => {
-	it('verifies Fixture B balances (pre-reconcile) and all 9 summary rows verbatim', () => {
-		const fx = buildFixtureB();
-		const byName = new Map(listAccounts(db).accounts.map((a) => [a.name, a.balance]));
+	it('verifies Fixture B balances (pre-reconcile) and all 9 summary rows verbatim', async () => {
+		const fx = await buildFixtureB();
+		const byName = new Map((await listAccounts(db)).accounts.map((a) => [a.name, a.balance]));
 		// Pre-B6 (-10 adjustment lands in M3): Debit is 1,250.00, Credit is -120.00
 		expect(byName.get('Debit Card')).toBe(125_000);
 		expect(byName.get('Credit Card')).toBe(EXPECTED_B_BALANCES.creditCard);
 
-		expect(listTransactions(db).summary).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
-		expect(getTagDetail(db, fx.movingTag.id).summary).toEqual(EXPECTED_B_SUMMARIES.moving);
-		expect(getTagDetail(db, fx.reimbTag.id).summary).toEqual(EXPECTED_B_SUMMARIES.reimbursable);
+		expect((await listTransactions(db)).summary).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
+		expect((await getTagDetail(db, fx.movingTag.id)).summary).toEqual(EXPECTED_B_SUMMARIES.moving);
+		expect((await getTagDetail(db, fx.reimbTag.id)).summary).toEqual(
+			EXPECTED_B_SUMMARIES.reimbursable
+		);
 		expect(
-			listTransactions(db, { tagIds: [fx.movingTag.id, fx.reimbTag.id], tagMode: 'any' }).summary
+			(await listTransactions(db, { tagIds: [fx.movingTag.id, fx.reimbTag.id], tagMode: 'any' }))
+				.summary
 		).toEqual(EXPECTED_B_SUMMARIES.anyMovingReimbursable);
 		expect(
-			listTransactions(db, { tagIds: [fx.movingTag.id, fx.reimbTag.id], tagMode: 'all' }).summary
+			(await listTransactions(db, { tagIds: [fx.movingTag.id, fx.reimbTag.id], tagMode: 'all' }))
+				.summary
 		).toEqual(EXPECTED_B_SUMMARIES.allMovingReimbursable);
-		expect(getTagDetail(db, fx.movingTag.id, { accountId: fx.credit.id }).summary).toEqual(
+		expect((await getTagDetail(db, fx.movingTag.id, { accountId: fx.credit.id })).summary).toEqual(
 			EXPECTED_B_SUMMARIES.movingCreditCardOnly
 		);
-		expect(listTransactions(db, { categoryId: fx.groceries.id }).summary).toEqual(
+		expect((await listTransactions(db, { categoryId: fx.groceries.id })).summary).toEqual(
 			EXPECTED_B_SUMMARIES.categoryGroceries
 		);
-		expect(listTransactions(db, { categoryId: fx.household.id }).summary).toEqual(
+		expect((await listTransactions(db, { categoryId: fx.household.id })).summary).toEqual(
 			EXPECTED_B_SUMMARIES.categoryHousehold
 		);
-		expect(listTransactions(db, { categoryId: fx.dining.id }).summary).toEqual(
+		expect((await listTransactions(db, { categoryId: fx.dining.id })).summary).toEqual(
 			EXPECTED_B_SUMMARIES.categoryDining
 		);
 	});
 
-	it('Check 18: unbalanced split is rejected with remaining amount and persists nothing', () => {
-		const fx = buildFixtureB();
-		const countBefore = listTransactions(db).transactions.length;
-		expect(() =>
+	it('Check 18: unbalanced split is rejected with remaining amount and persists nothing', async () => {
+		const fx = await buildFixtureB();
+		const countBefore = (await listTransactions(db)).transactions.length;
+		await expect(
 			createTransaction(
 				db,
 				{
@@ -738,13 +756,13 @@ describe('PRD §10 Acceptance Checks 18–22 (Fixture B: splits, per-line tags, 
 				},
 				NOW
 			)
-		).toThrow(/remaining/i);
-		expect(listTransactions(db).transactions).toHaveLength(countBefore);
+		).rejects.toThrow(/remaining/i);
+		expect((await listTransactions(db)).transactions).toHaveLength(countBefore);
 	});
 
-	it('Check 19: per-line All(Moving, Reimbursable) is zero when tags are on different lines', () => {
-		const fx = buildFixtureB();
-		updateTransaction(
+	it('Check 19: per-line All(Moving, Reimbursable) is zero when tags are on different lines', async () => {
+		const fx = await buildFixtureB();
+		await updateTransaction(
 			db,
 			fx.b5.id,
 			{
@@ -767,18 +785,18 @@ describe('PRD §10 Acceptance Checks 18–22 (Fixture B: splits, per-line tags, 
 			NOW
 		);
 		expect(
-			listTransactions(db, { tagIds: [fx.movingTag.id, fx.reimbTag.id], tagMode: 'all' }).summary
-				.count
+			(await listTransactions(db, { tagIds: [fx.movingTag.id, fx.reimbTag.id], tagMode: 'all' }))
+				.summary.count
 		).toBe(0);
 		expect(
-			listTransactions(db, { tagIds: [fx.movingTag.id, fx.reimbTag.id], tagMode: 'any' }).summary
-				.count
+			(await listTransactions(db, { tagIds: [fx.movingTag.id, fx.reimbTag.id], tagMode: 'any' }))
+				.summary.count
 		).toBe(5);
 	});
 
-	it('Check 20: split edit atomicity — injected failure leaves original lines and tags intact', () => {
-		const fx = buildFixtureB();
-		expect(() =>
+	it('Check 20: split edit atomicity — injected failure leaves original lines and tags intact', async () => {
+		const fx = await buildFixtureB();
+		await expect(
 			updateTransaction(
 				db,
 				fx.b1.id,
@@ -798,23 +816,23 @@ describe('PRD §10 Acceptance Checks 18–22 (Fixture B: splits, per-line tags, 
 					}
 				}
 			)
-		).toThrow('simulated failure mid-split');
+		).rejects.toThrow('simulated failure mid-split');
 
-		const intact = getTransaction(db, fx.b1.id)!;
+		const intact = (await getTransaction(db, fx.b1.id))!;
 		expect(intact.lines).toHaveLength(2);
 		expect(intact.lines[1].tags.map((t) => t.name)).toEqual(['Moving']);
 	});
 
-	it('Check 22: payees case-match, last-used category prefill, rename, and merge', () => {
-		const fx = buildFixtureB();
-		const found = findOrCreatePayee(db, 'supermarket', NOW);
+	it('Check 22: payees case-match, last-used category prefill, rename, and merge', async () => {
+		const fx = await buildFixtureB();
+		const found = await findOrCreatePayee(db, 'supermarket', NOW);
 		expect(found.created).toBe(false);
 		expect(found.payee.name).toBe('Supermarket');
 		// B3 was single-line Household for Supermarket → lastCategoryId is Household
 		expect(found.payee.lastCategoryId).toBe(fx.household.id);
 
 		// Create duplicate payee "Super Market" with a transaction, then merge into Supermarket
-		const dupTxn = createTransaction(
+		const dupTxn = await createTransaction(
 			db,
 			{
 				accountId: fx.debit.id,
@@ -826,19 +844,19 @@ describe('PRD §10 Acceptance Checks 18–22 (Fixture B: splits, per-line tags, 
 			},
 			NOW
 		);
-		const balanceBefore = listAccounts(db).combinedBalance;
-		const summaryBefore = listTransactions(db).summary;
+		const balanceBefore = (await listAccounts(db)).combinedBalance;
+		const summaryBefore = (await listTransactions(db)).summary;
 
-		const dupPayee = listPayees(db).find((p) => p.name === 'Super Market')!;
-		const merged = mergePayee(db, dupPayee.id, found.payee.id, NOW);
+		const dupPayee = (await listPayees(db)).find((p) => p.name === 'Super Market')!;
+		const merged = await mergePayee(db, dupPayee.id, found.payee.id, NOW);
 		expect(merged.reassignedCount).toBe(1);
-		expect(getTransaction(db, dupTxn.id)!.payeeId).toBe(found.payee.id);
-		expect(listPayees(db).some((p) => p.id === dupPayee.id)).toBe(false);
-		expect(listAccounts(db).combinedBalance).toBe(balanceBefore);
-		expect(listTransactions(db).summary).toEqual(summaryBefore);
+		expect((await getTransaction(db, dupTxn.id))!.payeeId).toBe(found.payee.id);
+		expect((await listPayees(db)).some((p) => p.id === dupPayee.id)).toBe(false);
+		expect((await listAccounts(db)).combinedBalance).toBe(balanceBefore);
+		expect((await listTransactions(db)).summary).toEqual(summaryBefore);
 
 		// Rename preserves references
-		const renamed = renamePayee(db, found.payee.id, 'Supermarket CN', NOW);
-		expect(getTransaction(db, dupTxn.id)!.payeeName).toBe(renamed.name);
+		const renamed = await renamePayee(db, found.payee.id, 'Supermarket CN', NOW);
+		expect((await getTransaction(db, dupTxn.id))!.payeeName).toBe(renamed.name);
 	});
 });

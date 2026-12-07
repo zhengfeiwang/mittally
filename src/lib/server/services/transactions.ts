@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
 import type {
 	AccountClass,
 	ActivitySummary,
@@ -12,7 +11,7 @@ import type {
 	TransactionsResponse,
 	TransactionView
 } from '../../types.ts';
-import { isOrdinary, summarize } from '../domain/activity.ts';
+import type { DbClient } from '../db/client.ts';
 import { isFutureDate, isValidDate, todayShanghai } from '../domain/dates.ts';
 import { formatFen, parseFen } from '../domain/money.ts';
 import { AppError } from './errors.ts';
@@ -126,48 +125,46 @@ const SELECT_TRANSACTION_HEADERS = `
 	LEFT JOIN payees p ON p.id = t.payee_id
 `;
 
-function hydrateTransactions(
-	db: Database.Database,
+async function hydrateTransactions(
+	db: DbClient,
 	headers: TransactionHeaderRow[]
-): TransactionView[] {
+): Promise<TransactionView[]> {
 	if (headers.length === 0) return [];
 	const txnIds = headers.map((h) => h.id);
 	const placeholders = txnIds.map(() => '?').join(', ');
 
-	const lineRows = db
-		.prepare(
-			`SELECT
-				l.id,
-				l.transaction_id,
-				l.position,
-				l.amount,
-				l.category_id,
-				c.name AS category_name,
-				l.memo
-			 FROM transaction_lines l
-			 LEFT JOIN categories c ON c.id = l.category_id
-			 WHERE l.transaction_id IN (${placeholders})
-			 ORDER BY l.position ASC`
-		)
-		.all(...txnIds) as LineRow[];
+	const lineRows = await db.query<LineRow>(
+		`SELECT
+			l.id,
+			l.transaction_id,
+			l.position,
+			l.amount,
+			l.category_id,
+			c.name AS category_name,
+			l.memo
+		 FROM transaction_lines l
+		 LEFT JOIN categories c ON c.id = l.category_id
+		 WHERE l.transaction_id IN (${placeholders})
+		 ORDER BY l.position ASC`,
+		txnIds
+	);
 
 	const lineIds = lineRows.map((l) => l.id);
 	const tagsByLine = new Map<string, TagRef[]>();
 	if (lineIds.length > 0) {
 		const linePlaceholders = lineIds.map(() => '?').join(', ');
-		const tagRows = db
-			.prepare(
-				`SELECT
-					lt.line_id,
-					tg.id AS tag_id,
-					tg.name AS tag_name,
-					tg.archived AS tag_archived
-				 FROM line_tags lt
-				 JOIN tags tg ON tg.id = lt.tag_id
-				 WHERE lt.line_id IN (${linePlaceholders})
-				 ORDER BY tg.name_normalized ASC`
-			)
-			.all(...lineIds) as LineTagRow[];
+		const tagRows = await db.query<LineTagRow>(
+			`SELECT
+				lt.line_id,
+				tg.id AS tag_id,
+				tg.name AS tag_name,
+				tg.archived AS tag_archived
+			 FROM line_tags lt
+			 JOIN tags tg ON tg.id = lt.tag_id
+			 WHERE lt.line_id IN (${linePlaceholders})
+			 ORDER BY tg.name_normalized ASC`,
+			lineIds
+		);
 
 		for (const row of tagRows) {
 			const list = tagsByLine.get(row.line_id) ?? [];
@@ -197,19 +194,18 @@ function hydrateTransactions(
 	const counterpartByTxnId = new Map<string, { accountId: string; accountName: string }>();
 	if (transferIds.length > 0) {
 		const trfPh = transferIds.map(() => '?').join(', ');
-		const sides = db
-			.prepare(
-				`SELECT t.id, t.transfer_id, t.account_id, a.name AS account_name
-				 FROM transactions t
-				 JOIN accounts a ON a.id = t.account_id
-				 WHERE t.transfer_id IN (${trfPh})`
-			)
-			.all(...transferIds) as {
+		const sides = await db.query<{
 			id: string;
 			transfer_id: string;
 			account_id: string;
 			account_name: string;
-		}[];
+		}>(
+			`SELECT t.id, t.transfer_id, t.account_id, a.name AS account_name
+			 FROM transactions t
+			 JOIN accounts a ON a.id = t.account_id
+			 WHERE t.transfer_id IN (${trfPh})`,
+			transferIds
+		);
 		for (const h of headers) {
 			if (!h.transfer_id) continue;
 			const other = sides.find((s) => s.transfer_id === h.transfer_id && s.id !== h.id);
@@ -253,17 +249,23 @@ interface PreparedLine {
 	newTagNames: string[];
 }
 
-function validateAndPrepareOrdinary(
-	db: Database.Database,
+async function validateAndPrepareOrdinary(
+	db: DbClient,
 	input: CreateTransactionInput,
 	now: Date,
 	allowedArchivedCategories: Set<string>
-): { date: string; signedFen: number; notes: string | null; lines: PreparedLine[] } {
+): Promise<{
+	date: string;
+	signedFen: number;
+	notes: string | null;
+	lines: PreparedLine[];
+}> {
 	const fieldErrors: Record<string, string> = {};
 
 	if (!input.accountId) {
 		fieldErrors.accountId = 'Account is required';
 	}
+
 	if (input.direction !== 'in' && input.direction !== 'out') {
 		fieldErrors.direction = 'Direction must be money in or money out';
 	}
@@ -279,16 +281,17 @@ function validateAndPrepareOrdinary(
 	if (!isValidDate(date)) {
 		fieldErrors.date = 'Invalid calendar date (expected YYYY-MM-DD)';
 	} else if (isFutureDate(date, now)) {
-		fieldErrors.date = 'Future dates are not allowed for recorded entries';
+		fieldErrors.date = 'Future dates are not allowed for recorded transactions';
 	}
 
 	if (Object.keys(fieldErrors).length > 0 || !parsedTotal.ok) {
 		throw new AppError('VALIDATION', 'Please fix the highlighted fields', { fieldErrors });
 	}
 
-	const account = db
-		.prepare('SELECT id, archived FROM accounts WHERE id = ?')
-		.get(input.accountId) as { id: string; archived: number } | undefined;
+	const account = await db.queryOne<{ id: string; archived: number }>(
+		'SELECT id, archived FROM accounts WHERE id = ?',
+		[input.accountId]
+	);
 	if (!account) {
 		throw new AppError('VALIDATION', 'Selected account does not exist', {
 			fieldErrors: { accountId: 'Selected account does not exist' }
@@ -300,11 +303,10 @@ function validateAndPrepareOrdinary(
 		});
 	}
 
-	const opening = db
-		.prepare(
-			`SELECT date FROM transactions WHERE account_id = ? AND kind = 'opening_balance' LIMIT 1`
-		)
-		.get(input.accountId) as { date: string } | undefined;
+	const opening = await db.queryOne<{ date: string }>(
+		`SELECT date FROM transactions WHERE account_id = ? AND kind = 'opening_balance' LIMIT 1`,
+		[input.accountId]
+	);
 	if (opening && date < opening.date) {
 		throw new AppError(
 			'VALIDATION',
@@ -342,7 +344,6 @@ function validateAndPrepareOrdinary(
 					fieldErrors[`lines.${i}.amount`] = 'Line amount cannot be zero';
 					continue;
 				}
-				// If user typed a positive amount without per-line direction, apply parent direction.
 				lineFen =
 					parsedLine.fen > 0 && !line.amount.trim().startsWith('+')
 						? input.direction === 'out'
@@ -388,12 +389,13 @@ function validateAndPrepareOrdinary(
 		];
 	}
 
-	// Validate categories exist (and are active unless already assigned on this edit).
 	for (let i = 0; i < preparedLines.length; i++) {
 		const catId = preparedLines[i].categoryId;
 		if (!catId) continue;
-		const cat = db.prepare('SELECT id, name, archived FROM categories WHERE id = ?').get(catId) as
-			{ id: string; name: string; archived: number } | undefined;
+		const cat = await db.queryOne<{ id: string; name: string; archived: number }>(
+			'SELECT id, name, archived FROM categories WHERE id = ?',
+			[catId]
+		);
 		if (!cat) {
 			throw new AppError('VALIDATION', 'Selected category does not exist', {
 				fieldErrors: { categoryId: 'Selected category does not exist' }
@@ -410,25 +412,23 @@ function validateAndPrepareOrdinary(
 	return { date, signedFen, notes, lines: preparedLines };
 }
 
-function writeLinesAndTags(
-	db: Database.Database,
+async function writeLinesAndTags(
+	db: DbClient,
 	txnId: string,
 	lines: PreparedLine[],
 	allowedArchivedTags: Set<string>,
 	now: Date
-): void {
-	const insertLine = db.prepare(
-		`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-		 VALUES (?, ?, ?, ?, ?, ?)`
-	);
-	const insertLineTag = db.prepare(
-		'INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)'
-	);
+): Promise<void> {
+	const insertLineSql = `INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
+		 VALUES (?, ?, ?, ?, ?, ?)`;
+	const insertLineTagSql =
+		'INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING';
 
-	lines.forEach((line, position) => {
+	for (let position = 0; position < lines.length; position++) {
+		const line = lines[position];
 		const resolvedTagIds = new Set<string>();
 		for (const tagId of line.tagIds) {
-			const tag = getTag(db, tagId);
+			const tag = await getTag(db, tagId);
 			if (!tag) {
 				throw new AppError('VALIDATION', 'One or more selected tags do not exist', {
 					fieldErrors: { tags: 'Selected tag does not exist' }
@@ -443,81 +443,97 @@ function writeLinesAndTags(
 		}
 		for (const rawName of line.newTagNames) {
 			if (!rawName.trim()) continue;
-			const { tag } = findOrCreateTag(db, rawName, now);
+			const { tag } = await findOrCreateTag(db, rawName, now);
 			resolvedTagIds.add(tag.id);
 		}
 
 		const lineId = randomUUID();
-		insertLine.run(lineId, txnId, position, line.amount, line.categoryId, line.memo);
+		await db.execute(insertLineSql, [
+			lineId,
+			txnId,
+			position,
+			line.amount,
+			line.categoryId,
+			line.memo
+		]);
 		for (const tagId of resolvedTagIds) {
-			insertLineTag.run(lineId, tagId);
+			await db.execute(insertLineTagSql, [lineId, tagId]);
 		}
-	});
+	}
 }
 
-export function getTransaction(db: Database.Database, id: string): TransactionView | null {
-	const header = db.prepare(`${SELECT_TRANSACTION_HEADERS} WHERE t.id = ?`).get(id) as
-		TransactionHeaderRow | undefined;
-	return header ? hydrateTransactions(db, [header])[0] : null;
+export async function getTransaction(db: DbClient, id: string): Promise<TransactionView | null> {
+	const header = await db.queryOne<TransactionHeaderRow>(
+		`${SELECT_TRANSACTION_HEADERS} WHERE t.id = ?`,
+		[id]
+	);
+	return header ? (await hydrateTransactions(db, [header]))[0] : null;
 }
 
-export function createTransaction(
-	db: Database.Database,
+export async function createTransaction(
+	db: DbClient,
 	input: CreateTransactionInput,
 	now: Date = new Date(),
 	hooks?: TransactionWriteHooks
-): TransactionView {
-	const { date, signedFen, notes, lines } = validateAndPrepareOrdinary(db, input, now, new Set());
+): Promise<TransactionView> {
+	const { date, signedFen, notes, lines } = await validateAndPrepareOrdinary(
+		db,
+		input,
+		now,
+		new Set()
+	);
 	const txnId = randomUUID();
 	const timestamp = now.toISOString();
-
 	const initialCleared = input.cleared === 'cleared' ? 'cleared' : 'uncleared';
 
-	db.transaction(() => {
-		const payeeId = input.payee?.trim() ? findOrCreatePayee(db, input.payee, now).payee.id : null;
+	await db.transaction(async (tx) => {
+		const payeeId = input.payee?.trim()
+			? (await findOrCreatePayee(tx, input.payee, now)).payee.id
+			: null;
 
-		db.prepare(
+		await tx.execute(
 			`INSERT INTO transactions
 			 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 'ordinary', ?, ?, ?, NULL, 1, ?, ?)`
-		).run(
-			txnId,
-			input.accountId,
-			date,
-			signedFen,
-			payeeId,
-			notes,
-			initialCleared,
-			timestamp,
-			timestamp
+			 VALUES (?, ?, ?, ?, 'ordinary', ?, ?, ?, NULL, 1, ?, ?)`,
+			[
+				txnId,
+				input.accountId,
+				date,
+				signedFen,
+				payeeId,
+				notes,
+				initialCleared,
+				timestamp,
+				timestamp
+			]
 		);
 
 		hooks?.afterHeaderWrite?.();
 
-		writeLinesAndTags(db, txnId, lines, new Set(), now);
+		await writeLinesAndTags(tx, txnId, lines, new Set(), now);
 
 		// PAY-03: Remember last-used category for single-line entries.
 		if (payeeId && lines.length === 1 && lines[0].categoryId) {
-			db.prepare('UPDATE payees SET last_category_id = ?, updated_at = ? WHERE id = ?').run(
+			await tx.execute('UPDATE payees SET last_category_id = ?, updated_at = ? WHERE id = ?', [
 				lines[0].categoryId,
 				timestamp,
 				payeeId
-			);
+			]);
 		}
-	})();
+	});
 
-	return getTransaction(db, txnId)!;
+	return (await getTransaction(db, txnId))!;
 }
 
-export function updateTransaction(
-	db: Database.Database,
+export async function updateTransaction(
+	db: DbClient,
 	id: string,
 	input: CreateTransactionInput,
 	expectedVersion: number,
 	now: Date = new Date(),
 	hooks?: TransactionWriteHooks
-): TransactionView {
-	const current = getTransaction(db, id);
+): Promise<TransactionView> {
+	const current = await getTransaction(db, id);
 	if (!current) {
 		throw new AppError('NOT_FOUND', 'Transaction not found');
 	}
@@ -538,9 +554,10 @@ export function updateTransaction(
 		);
 	}
 
-	const currentAccount = db
-		.prepare('SELECT archived FROM accounts WHERE id = ?')
-		.get(current.accountId) as { archived: number };
+	const currentAccount = (await db.queryOne<{ archived: number }>(
+		'SELECT archived FROM accounts WHERE id = ?',
+		[current.accountId]
+	))!;
 	if (currentAccount.archived === 1) {
 		throw new AppError('VALIDATION', 'Reopen this archived account before changing its entries');
 	}
@@ -550,7 +567,7 @@ export function updateTransaction(
 	);
 	const existingTagIds = new Set(current.lines.flatMap((l) => l.tags.map((t) => t.id)));
 
-	const { date, signedFen, notes, lines } = validateAndPrepareOrdinary(
+	const { date, signedFen, notes, lines } = await validateAndPrepareOrdinary(
 		db,
 		input,
 		now,
@@ -571,11 +588,10 @@ export function updateTransaction(
 
 	const timestamp = now.toISOString();
 
-	db.transaction(() => {
+	await db.transaction(async (tx) => {
 		let payeeId: string | null = null;
 		const trimmedPayee = input.payee?.trim() ?? '';
 		if (trimmedPayee) {
-			// Allow keeping the existing payee even if it was archived later.
 			if (
 				current.payeeId &&
 				current.payeeName &&
@@ -584,40 +600,41 @@ export function updateTransaction(
 			) {
 				payeeId = current.payeeId;
 			} else {
-				payeeId = findOrCreatePayee(db, trimmedPayee, now).payee.id;
+				payeeId = (await findOrCreatePayee(tx, trimmedPayee, now)).payee.id;
 			}
 		}
 
-		db.prepare(
+		await tx.execute(
 			`UPDATE transactions
 			 SET account_id = ?, date = ?, amount = ?, payee_id = ?, notes = ?, version = version + 1, updated_at = ?
-			 WHERE id = ?`
-		).run(input.accountId, date, signedFen, payeeId, notes, timestamp, id);
+			 WHERE id = ?`,
+			[input.accountId, date, signedFen, payeeId, notes, timestamp, id]
+		);
 
-		db.prepare('DELETE FROM transaction_lines WHERE transaction_id = ?').run(id);
+		await tx.execute('DELETE FROM transaction_lines WHERE transaction_id = ?', [id]);
 
 		hooks?.afterHeaderWrite?.();
 
-		writeLinesAndTags(db, id, lines, existingTagIds, now);
+		await writeLinesAndTags(tx, id, lines, existingTagIds, now);
 
 		if (payeeId && lines.length === 1 && lines[0].categoryId) {
-			db.prepare('UPDATE payees SET last_category_id = ?, updated_at = ? WHERE id = ?').run(
+			await tx.execute('UPDATE payees SET last_category_id = ?, updated_at = ? WHERE id = ?', [
 				lines[0].categoryId,
 				timestamp,
 				payeeId
-			);
+			]);
 		}
-	})();
+	});
 
-	return getTransaction(db, id)!;
+	return (await getTransaction(db, id))!;
 }
 
-export function deleteTransaction(
-	db: Database.Database,
+export async function deleteTransaction(
+	db: DbClient,
 	id: string,
 	options?: { confirmReconciled?: boolean }
-): void {
-	const current = getTransaction(db, id);
+): Promise<void> {
+	const current = await getTransaction(db, id);
 	if (!current) {
 		throw new AppError('NOT_FOUND', 'Transaction not found');
 	}
@@ -634,9 +651,10 @@ export function deleteTransaction(
 		);
 	}
 
-	const account = db
-		.prepare('SELECT archived FROM accounts WHERE id = ?')
-		.get(current.accountId) as { archived: number };
+	const account = (await db.queryOne<{ archived: number }>(
+		'SELECT archived FROM accounts WHERE id = ?',
+		[current.accountId]
+	))!;
 	if (account.archived === 1) {
 		throw new AppError('VALIDATION', 'Reopen this archived account before deleting its entries');
 	}
@@ -648,44 +666,45 @@ export function deleteTransaction(
 		);
 	}
 
-	db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
+	await db.execute('DELETE FROM transactions WHERE id = ?', [id]);
 }
 
 /**
  * TXN-09 & REC-06: Update a transaction's cleared state (uncleared / cleared / reconciled).
  */
-export function setTransactionCleared(
-	db: Database.Database,
+export async function setTransactionCleared(
+	db: DbClient,
 	id: string,
 	cleared: ClearedState,
 	now: Date = new Date()
-): TransactionView {
-	const current = getTransaction(db, id);
+): Promise<TransactionView> {
+	const current = await getTransaction(db, id);
 	if (!current) {
 		throw new AppError('NOT_FOUND', 'Transaction not found');
 	}
 	if (current.kind === 'opening_balance') {
 		throw new AppError('VALIDATION', 'Opening balance entries remain reconciled');
 	}
-	const account = db
-		.prepare('SELECT archived FROM accounts WHERE id = ?')
-		.get(current.accountId) as { archived: number };
+	const account = (await db.queryOne<{ archived: number }>(
+		'SELECT archived FROM accounts WHERE id = ?',
+		[current.accountId]
+	))!;
 	if (account.archived === 1) {
 		throw new AppError('VALIDATION', 'Reopen this archived account before changing cleared state');
 	}
 
-	db.prepare('UPDATE transactions SET cleared = ?, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE transactions SET cleared = ?, updated_at = ? WHERE id = ?', [
 		cleared,
 		now.toISOString(),
 		id
-	);
-	return getTransaction(db, id)!;
+	]);
+	return (await getTransaction(db, id))!;
 }
 
-export function listTransactions(
-	db: Database.Database,
+export async function listTransactions(
+	db: DbClient,
 	filter: TransactionFilter = {}
-): TransactionsResponse {
+): Promise<TransactionsResponse> {
 	const fieldErrors: Record<string, string> = {};
 	if (filter.dateFrom && !isValidDate(filter.dateFrom)) {
 		fieldErrors.dateFrom = 'Invalid start date';
@@ -739,7 +758,6 @@ export function listTransactions(
 		headerParams.push(pattern, pattern);
 	}
 
-	// Line-level predicates (evaluated per line for splits, categories, tags, direction).
 	const lineConditions: string[] = [];
 	const lineParams: unknown[] = [];
 
@@ -787,19 +805,15 @@ export function listTransactions(
 	}
 
 	const whereClause = txnConditions.length > 0 ? `WHERE ${txnConditions.join(' AND ')}` : '';
-	const totalCount = (
-		db
-			.prepare(
-				`SELECT COUNT(*) AS n
-				 FROM transactions t
-				 JOIN accounts a ON a.id = t.account_id
-				 LEFT JOIN payees p ON p.id = t.payee_id
-				 ${whereClause}`
-			)
-			.get(...txnParams) as { n: number }
-	).n;
+	const totalCount = (await db.queryOne<{ n: number }>(
+		`SELECT COUNT(*) AS n
+			 FROM transactions t
+			 JOIN accounts a ON a.id = t.account_id
+			 LEFT JOIN payees p ON p.id = t.payee_id
+			 ${whereClause}`,
+		txnParams
+	))!.n;
 
-	// Cursor pagination on deterministic register order (t.date DESC, t.id DESC).
 	const pageConditions = [...txnConditions];
 	const pageParams = [...txnParams];
 	if (filter.cursor) {
@@ -818,54 +832,50 @@ export function listTransactions(
 			? Math.min(filter.limit, 200)
 			: null;
 
-	const headers = (
+	const headers =
 		limit !== null
-			? db
-					.prepare(
-						`${SELECT_TRANSACTION_HEADERS}
-						 ${pageWhere}
-						 ORDER BY t.date DESC, t.id DESC
-						 LIMIT ?`
-					)
-					.all(...pageParams, limit + 1)
-			: db
-					.prepare(
-						`${SELECT_TRANSACTION_HEADERS}
-						 ${pageWhere}
-						 ORDER BY t.date DESC, t.id DESC`
-					)
-					.all(...pageParams)
-	) as TransactionHeaderRow[];
+			? await db.query<TransactionHeaderRow>(
+					`${SELECT_TRANSACTION_HEADERS}
+					 ${pageWhere}
+					 ORDER BY t.date DESC, t.id DESC
+					 LIMIT ?`,
+					[...pageParams, limit + 1]
+				)
+			: await db.query<TransactionHeaderRow>(
+					`${SELECT_TRANSACTION_HEADERS}
+					 ${pageWhere}
+					 ORDER BY t.date DESC, t.id DESC`,
+					pageParams
+				);
 
 	const hasMore = limit !== null && headers.length > limit;
 	const pageHeaders = hasMore ? headers.slice(0, limit) : headers;
 	const lastHeader = pageHeaders[pageHeaders.length - 1];
 	const nextCursor = hasMore && lastHeader ? `${lastHeader.date}|${lastHeader.id}` : null;
 
-	const transactions = hydrateTransactions(db, pageHeaders);
+	const transactions = await hydrateTransactions(db, pageHeaders);
 
 	// Activity summary ALWAYS aggregates the full matching ordinary set independent of paging (RPT-06).
 	const summaryConditions = ["t.kind = 'ordinary'", ...headerConditions, ...lineConditions];
 	const summaryParams = [...headerParams, ...lineParams];
 	const needsPayeeJoin = Boolean(filter.q && filter.q.trim());
-	const aggRow = db
-		.prepare(
-			`SELECT
-				COUNT(l.id) AS line_count,
-				COUNT(DISTINCT l.transaction_id) AS txn_count,
-				COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
-				COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
-			 FROM transaction_lines l
-			 JOIN transactions t ON t.id = l.transaction_id
-			 ${needsPayeeJoin ? 'LEFT JOIN payees p ON p.id = t.payee_id' : ''}
-			 WHERE ${summaryConditions.join(' AND ')}`
-		)
-		.get(...summaryParams) as {
+	const aggRow = (await db.queryOne<{
 		line_count: number;
 		txn_count: number;
 		money_in: number;
 		money_out: number;
-	};
+	}>(
+		`SELECT
+			COUNT(l.id) AS line_count,
+			COUNT(DISTINCT l.transaction_id) AS txn_count,
+			COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
+			COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
+		 FROM transaction_lines l
+		 JOIN transactions t ON t.id = l.transaction_id
+		 ${needsPayeeJoin ? 'LEFT JOIN payees p ON p.id = t.payee_id' : ''}
+		 WHERE ${summaryConditions.join(' AND ')}`,
+		summaryParams
+	))!;
 
 	const summary: ActivitySummary = {
 		moneyIn: aggRow.money_in,
@@ -875,21 +885,19 @@ export function listTransactions(
 		transactionCount: aggRow.txn_count
 	};
 
-	void isOrdinary;
-	void summarize;
 	return { transactions, summary, totalCount, nextCursor, hasMore };
 }
 
-export function getTagDetail(
-	db: Database.Database,
+export async function getTagDetail(
+	db: DbClient,
 	tagId: string,
 	filter: Omit<TransactionFilter, 'tagIds' | 'tagMode' | 'untagged'> = {}
-): TagDetailResponse {
-	const tag = getTag(db, tagId);
+): Promise<TagDetailResponse> {
+	const tag = await getTag(db, tagId);
 	if (!tag) {
 		throw new AppError('NOT_FOUND', 'Tag not found');
 	}
-	const { transactions, summary } = listTransactions(db, {
+	const { transactions, summary } = await listTransactions(db, {
 		...filter,
 		tagIds: [tagId],
 		tagMode: 'any'

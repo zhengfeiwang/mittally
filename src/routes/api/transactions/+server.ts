@@ -34,7 +34,7 @@ const createTransactionSchema = z.object({
 	cleared: z.enum(['uncleared', 'cleared']).optional()
 });
 
-export const GET: RequestHandler = ({ url }) => {
+export const GET: RequestHandler = async ({ url }) => {
 	try {
 		const accountIds = url.searchParams.getAll('accountId').filter(Boolean);
 		const categoryId = url.searchParams.get('categoryId') || undefined;
@@ -55,7 +55,7 @@ export const GET: RequestHandler = ({ url }) => {
 		const cursor = url.searchParams.get('cursor') || undefined;
 
 		return json(
-			listTransactions(getDb(), {
+			await listTransactions(await getDb(), {
 				accountIds: accountIds.length > 0 ? accountIds : undefined,
 				categoryId,
 				payeeId,
@@ -80,9 +80,9 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = createTransactionSchema.parse(await parseJsonBody(request));
-		const db = getDb();
-		const result = runIdempotent(db, getIdempotencyKey(request), 201, () => ({
-			transaction: createTransaction(db, body)
+		const db = await getDb();
+		const result = await runIdempotent(db, getIdempotencyKey(request), 201, async (tx) => ({
+			transaction: await createTransaction(tx, body)
 		}));
 		return json(result.body, { status: result.status });
 	} catch (err) {

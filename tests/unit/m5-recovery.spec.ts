@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openDatabase } from '$lib/server/db/connection';
+import type { DbClient } from '$lib/server/db/client';
+import { openDatabase, openRawSqlite } from '$lib/server/db/connection';
 import { applyMigrations } from '$lib/server/db/migrate';
+import { createSqliteClient } from '$lib/server/db/sqlite';
 import { createAccount, listAccounts } from '$lib/server/services/accounts';
 import { getCalendarState, upsertCalendarYear } from '$lib/server/services/calendar';
 import { createCategory } from '$lib/server/services/categories';
@@ -34,8 +35,8 @@ import {
 const NOW = new Date('2026-09-30T04:00:00Z');
 
 let dir: string;
-let dbA: Database.Database;
-let dbB: Database.Database;
+let dbA: DbClient;
+let dbB: DbClient;
 
 beforeEach(() => {
 	dir = mkdtempSync(path.join(tmpdir(), 'mittally-m5-'));
@@ -43,14 +44,14 @@ beforeEach(() => {
 	dbB = openDatabase(path.join(dir, 'target.sqlite'));
 });
 
-afterEach(() => {
-	dbA.close();
-	dbB.close();
+afterEach(async () => {
+	await dbA.close();
+	await dbB.close();
 	rmSync(dir, { recursive: true, force: true });
 });
 
-function populateFixtureA(db: Database.Database) {
-	const checking = createAccount(
+async function populateFixtureA(db: DbClient) {
+	const checking = await createAccount(
 		db,
 		{
 			name: 'Checking',
@@ -61,7 +62,7 @@ function populateFixtureA(db: Database.Database) {
 		},
 		NOW
 	);
-	const savings = createAccount(
+	const savings = await createAccount(
 		db,
 		{
 			name: 'Savings',
@@ -72,7 +73,7 @@ function populateFixtureA(db: Database.Database) {
 		},
 		NOW
 	);
-	createTransaction(
+	await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -83,7 +84,7 @@ function populateFixtureA(db: Database.Database) {
 		},
 		NOW
 	);
-	createTransaction(
+	await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -95,7 +96,7 @@ function populateFixtureA(db: Database.Database) {
 		},
 		NOW
 	);
-	createTransaction(
+	await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -107,7 +108,7 @@ function populateFixtureA(db: Database.Database) {
 		},
 		NOW
 	);
-	createTransaction(
+	await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -119,7 +120,7 @@ function populateFixtureA(db: Database.Database) {
 		},
 		NOW
 	);
-	createTransaction(
+	await createTransaction(
 		db,
 		{
 			accountId: checking.id,
@@ -131,7 +132,7 @@ function populateFixtureA(db: Database.Database) {
 		},
 		NOW
 	);
-	createTransfer(
+	await createTransfer(
 		db,
 		{
 			fromAccountId: checking.id,
@@ -142,47 +143,45 @@ function populateFixtureA(db: Database.Database) {
 		},
 		NOW
 	);
-	const trip = listTags(db).find((t) => t.name === 'Trip2026')!;
-	renameTag(db, trip.id, 'Summer Trip', NOW);
-	archiveTag(db, trip.id, NOW);
+	const trip = (await listTags(db)).find((t) => t.name === 'Trip2026')!;
+	await renameTag(db, trip.id, 'Summer Trip', NOW);
+	await archiveTag(db, trip.id, NOW);
 	return { checking, savings, tripId: trip.id };
 }
 
 describe('PRD §10 Acceptance Check 14 (Fixture A export/restore & missing transfer side)', () => {
-	it('round-trips Fixture A with renamed/archived tag preserving IDs, balances, and all summaries', () => {
-		const fx = populateFixtureA(dbA);
-		const exported = exportDataset(dbA, NOW);
+	it('round-trips Fixture A with renamed/archived tag preserving IDs, balances, and all summaries', async () => {
+		const fx = await populateFixtureA(dbA);
+		const exported = await exportDataset(dbA, NOW);
 
-		const result = restoreDataset(dbB, exported, { now: NOW });
+		const result = await restoreDataset(dbB, exported, { now: NOW });
 		expect(result.counts.accounts).toBe(2);
 		expect(result.counts.transactions).toBe(9);
 
 		// Compare IDs, balances, and summaries verbatim
-		const accB = listAccounts(dbB);
+		const accB = await listAccounts(dbB);
 		expect(accB.combinedBalance).toBe(EXPECTED_BALANCES.combined);
 		expect(accB.accounts.map((a) => a.id).sort()).toEqual(
-			listAccounts(dbA)
-				.accounts.map((a) => a.id)
-				.sort()
+			(await listAccounts(dbA)).accounts.map((a) => a.id).sort()
 		);
-		expect(listTransactions(dbB).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
+		expect((await listTransactions(dbB)).summary).toEqual(EXPECTED_SUMMARIES.allOrdinary);
 
-		const restoredTrip = getTagDetail(dbB, fx.tripId);
+		const restoredTrip = await getTagDetail(dbB, fx.tripId);
 		expect(restoredTrip.tag.name).toBe('Summer Trip');
 		expect(restoredTrip.tag.archived).toBe(true);
 		expect(restoredTrip.summary).toEqual(EXPECTED_SUMMARIES.trip2026);
 	});
 
-	it('rejects a backup with a missing transfer side without altering existing data', () => {
-		populateFixtureA(dbA);
+	it('rejects a backup with a missing transfer side without altering existing data', async () => {
+		await populateFixtureA(dbA);
 		// Put a sentinel account in target DB to prove it stays untouched
-		const sentinel = createAccount(
+		const sentinel = await createAccount(
 			dbB,
 			{ name: 'Existing Account', class: 'cash', type: 'wallet', openingBalance: '77.00' },
 			NOW
 		);
 
-		const corrupted = exportDataset(dbA, NOW);
+		const corrupted = await exportDataset(dbA, NOW);
 		// Drop one side of the transfer pair
 		const oneTransferIdx = corrupted.transactions.findIndex((t) => t.kind === 'transfer');
 		const droppedTxnId = corrupted.transactions[oneTransferIdx].id;
@@ -195,10 +194,10 @@ describe('PRD §10 Acceptance Check 14 (Fixture A export/restore & missing trans
 		);
 		corrupted.lineTags = corrupted.lineTags.filter((lt) => !droppedLineIds.has(lt.line_id));
 
-		expect(() => restoreDataset(dbB, corrupted, { now: NOW })).toThrow(AppError);
+		await expect(restoreDataset(dbB, corrupted, { now: NOW })).rejects.toThrow(AppError);
 
 		// Existing data in dbB is completely untouched
-		const after = listAccounts(dbB);
+		const after = await listAccounts(dbB);
 		expect(after.accounts).toHaveLength(1);
 		expect(after.accounts[0].id).toBe(sentinel.id);
 		expect(after.combinedBalance).toBe(7_700);
@@ -206,8 +205,8 @@ describe('PRD §10 Acceptance Check 14 (Fixture A export/restore & missing trans
 });
 
 describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rejection, safety backup, migrations)', () => {
-	it('round-trips splits, per-line tags, payees, reconciliations, schedules, and calendar; rejects unbalanced split', () => {
-		const debit = createAccount(
+	it('round-trips splits, per-line tags, payees, reconciliations, schedules, and calendar; rejects unbalanced split', async () => {
+		const debit = await createAccount(
 			dbA,
 			{
 				name: 'Debit Card',
@@ -218,16 +217,16 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 			},
 			NOW
 		);
-		const credit = createAccount(
+		const credit = await createAccount(
 			dbA,
 			{ name: 'Credit Card', class: 'credit', type: 'credit_card', openingDate: '2026-09-01' },
 			NOW
 		);
-		const groceries = createCategory(dbA, 'Groceries', NOW);
-		const household = createCategory(dbA, 'Household', NOW);
-		const dining = createCategory(dbA, 'Dining', NOW);
+		const groceries = await createCategory(dbA, 'Groceries', NOW);
+		const household = await createCategory(dbA, 'Household', NOW);
+		const dining = await createCategory(dbA, 'Dining', NOW);
 
-		createTransaction(
+		await createTransaction(
 			dbA,
 			{
 				accountId: credit.id,
@@ -242,7 +241,7 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 			},
 			NOW
 		);
-		createTransaction(
+		await createTransaction(
 			dbA,
 			{
 				accountId: debit.id,
@@ -255,7 +254,7 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 			},
 			NOW
 		);
-		createTransaction(
+		await createTransaction(
 			dbA,
 			{
 				accountId: credit.id,
@@ -268,12 +267,12 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 			},
 			NOW
 		);
-		createTransfer(
+		await createTransfer(
 			dbA,
 			{ fromAccountId: debit.id, toAccountId: credit.id, date: '2026-09-20', amount: '250.00' },
 			NOW
 		);
-		createTransaction(
+		await createTransaction(
 			dbA,
 			{
 				accountId: credit.id,
@@ -293,17 +292,22 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 			},
 			NOW
 		);
-		clearThroughToday(dbA, debit.id, NOW);
-		reconcileAccount(dbA, debit.id, { actualBalance: '1240.00', createAdjustment: true }, NOW);
+		await clearThroughToday(dbA, debit.id, NOW);
+		await reconcileAccount(
+			dbA,
+			debit.id,
+			{ actualBalance: '1240.00', createAdjustment: true },
+			NOW
+		);
 
-		upsertCalendarYear(dbA, 2026, {
+		await upsertCalendarYear(dbA, 2026, {
 			source: 'owner',
 			days: [
 				{ date: '2026-10-01', dayType: 'holiday', name: 'National Day' },
 				{ date: '2026-10-10', dayType: 'workday', name: 'Makeup' }
 			]
 		});
-		createSchedule(
+		await createSchedule(
 			dbA,
 			{
 				kind: 'ordinary',
@@ -318,15 +322,15 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 			NOW
 		);
 
-		const exported = exportDataset(dbA, NOW);
+		const exported = await exportDataset(dbA, NOW);
 
 		// Put prior data in dbB to verify safety backup captures it before replacement
-		createAccount(
+		await createAccount(
 			dbB,
 			{ name: 'Prior Wallet', class: 'cash', type: 'wallet', openingBalance: '99.00' },
 			NOW
 		);
-		const res = restoreDataset(dbB, exported, { now: NOW });
+		const res = await restoreDataset(dbB, exported, { now: NOW });
 		expect(res.safetyBackupPath).not.toBeNull();
 		expect(existsSync(res.safetyBackupPath!)).toBe(true);
 		const safety = JSON.parse(readFileSync(res.safetyBackupPath!, 'utf8')) as {
@@ -335,48 +339,54 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 		expect(safety.accounts.map((a) => a.name)).toEqual(['Prior Wallet']);
 
 		// Verify restored Fixture B verbatim
-		expect(listAccounts(dbB).combinedBalance).toBe(EXPECTED_B_BALANCES.combined);
-		expect(listTransactions(dbB).summary).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
-		expect(listPayees(dbB).length).toBeGreaterThanOrEqual(4);
-		expect(listSchedules(dbB)).toHaveLength(1);
-		expect(listReconciliations(dbB, debit.id)).toHaveLength(1);
-		expect(getCalendarState(dbB).days).toHaveLength(2);
+		expect((await listAccounts(dbB)).combinedBalance).toBe(EXPECTED_B_BALANCES.combined);
+		expect((await listTransactions(dbB)).summary).toEqual(EXPECTED_B_SUMMARIES.allOrdinary);
+		expect((await listPayees(dbB)).length).toBeGreaterThanOrEqual(4);
+		expect(await listSchedules(dbB)).toHaveLength(1);
+		expect(await listReconciliations(dbB, debit.id)).toHaveLength(1);
+		expect((await getCalendarState(dbB)).days).toHaveLength(2);
 
 		// Reject backup with unbalanced split lines without altering dbB
 		const badSplit = structuredClone(exported);
 		const splitLine = badSplit.transactionLines.find((l) => l.amount === -20_000)!;
 		splitLine.amount = -19_000; // sum is now -290 != -300
-		expect(() => restoreDataset(dbB, badSplit, { now: NOW })).toThrow(/split lines sum/i);
-		expect(listAccounts(dbB).combinedBalance).toBe(EXPECTED_B_BALANCES.combined);
+		await expect(restoreDataset(dbB, badSplit, { now: NOW })).rejects.toThrow(/split lines sum/i);
+		expect((await listAccounts(dbB)).combinedBalance).toBe(EXPECTED_B_BALANCES.combined);
 	});
 
-	it('STO-06: applies a subsequent migration cleanly on top of an existing v1 database', () => {
-		populateFixtureA(dbA);
-		const migDir = path.join(dir, 'migrations-test');
-		mkdirSync(migDir, { recursive: true });
-		// Copy existing migrations and add a synthetic 0099 migration
-		writeFileSync(
-			path.join(migDir, '0001_init.sql'),
-			readFileSync(path.resolve('migrations/0001_init.sql'), 'utf8')
-		);
-		writeFileSync(
-			path.join(migDir, '0002_account_unique_by_class_type.sql'),
-			readFileSync(path.resolve('migrations/0002_account_unique_by_class_type.sql'), 'utf8')
-		);
-		writeFileSync(
-			path.join(migDir, '0003_account_notes.sql'),
-			readFileSync(path.resolve('migrations/0003_account_notes.sql'), 'utf8')
-		);
-		writeFileSync(
-			path.join(migDir, '0099_add_test_setting.sql'),
-			`INSERT OR IGNORE INTO settings (key, value) VALUES ('upgrade_verified', 'yes');\n`
-		);
+	it('STO-06: applies a subsequent migration cleanly on top of an existing v1 database', async () => {
+		const raw = openRawSqlite(path.join(dir, 'upgrade.sqlite'));
+		const upgradeDb = createSqliteClient(raw);
+		try {
+			await populateFixtureA(upgradeDb);
+			const migDir = path.join(dir, 'migrations-test');
+			mkdirSync(migDir, { recursive: true });
+			// Copy existing migrations and add a synthetic 0099 migration
+			writeFileSync(
+				path.join(migDir, '0001_init.sql'),
+				readFileSync(path.resolve('migrations/0001_init.sql'), 'utf8')
+			);
+			writeFileSync(
+				path.join(migDir, '0002_account_unique_by_class_type.sql'),
+				readFileSync(path.resolve('migrations/0002_account_unique_by_class_type.sql'), 'utf8')
+			);
+			writeFileSync(
+				path.join(migDir, '0003_account_notes.sql'),
+				readFileSync(path.resolve('migrations/0003_account_notes.sql'), 'utf8')
+			);
+			writeFileSync(
+				path.join(migDir, '0099_add_test_setting.sql'),
+				`INSERT OR IGNORE INTO settings (key, value) VALUES ('upgrade_verified', 'yes');\n`
+			);
 
-		applyMigrations(dbA, migDir);
-		const versions = dbA
-			.prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
-			.all() as { version: number }[];
-		expect(versions.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 99]);
-		expect(listAccounts(dbA).combinedBalance).toBe(EXPECTED_BALANCES.combined);
+			applyMigrations(raw, migDir);
+			const versions = await upgradeDb.query<{ version: number }>(
+				'SELECT version FROM schema_migrations ORDER BY version ASC'
+			);
+			expect(versions.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 99]);
+			expect((await listAccounts(upgradeDb)).combinedBalance).toBe(EXPECTED_BALANCES.combined);
+		} finally {
+			await upgradeDb.close();
+		}
 	});
 });

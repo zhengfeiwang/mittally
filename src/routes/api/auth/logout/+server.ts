@@ -8,7 +8,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	try {
 		requireCsrfHeader(request);
 		const token = cookies.get(SESSION_COOKIE_NAME);
-		logout(getDb(), token);
+		await logout(await getDb(), token);
 		cookies.delete(SESSION_COOKIE_NAME, { path: '/' });
 		return json({ ok: true });
 	} catch (err) {

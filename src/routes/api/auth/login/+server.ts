@@ -15,7 +15,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 		const body = loginSchema.parse(await parseJsonBody(request));
 		const clientKey =
 			request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || getClientAddress();
-		const { token, expiresAt } = login(getDb(), body.password, clientKey);
+		const { token, expiresAt } = await login(await getDb(), body.password, clientKey);
 
 		const isSecure =
 			process.env.SECURE_COOKIES === 'true' ||

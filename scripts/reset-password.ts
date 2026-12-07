@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
-import { getDbPath, openDatabase } from '../src/lib/server/db/connection.ts';
+import { getDatabaseUrl, getDb, getDbPath } from '../src/lib/server/db/connection.ts';
 import { setOwnerPassword } from '../src/lib/server/services/auth.ts';
 
 async function main(): Promise<void> {
@@ -27,13 +27,13 @@ async function main(): Promise<void> {
 		}
 	}
 
-	const dbPath = getDbPath();
-	const db = openDatabase(dbPath);
+	const target = getDatabaseUrl() ? 'PostgreSQL (DATABASE_URL)' : getDbPath();
+	const db = await getDb();
 	try {
-		setOwnerPassword(db, password);
-		console.log(`Owner password updated in ${dbPath}. All existing sessions have been revoked.`);
+		await setOwnerPassword(db, password);
+		console.log(`Owner password updated in ${target}. All existing sessions have been revoked.`);
 	} finally {
-		db.close();
+		await db.close();
 	}
 }
 

@@ -1,8 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { ACCOUNT_TYPES_BY_CLASS } from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { isValidDate } from '../domain/dates.ts';
 import { AppError } from './errors.ts';
 
@@ -195,15 +195,14 @@ export interface RestoreResult {
 /**
  * STO-03: Export the complete dataset as a versioned JSON object preserving all stable IDs.
  */
-export function exportDataset(db: Database.Database, now: Date = new Date()): BackupPayload {
-	const schemaRow = db
-		.prepare('SELECT COALESCE(MAX(version), 1) AS version FROM schema_migrations')
-		.get() as { version: number };
+export async function exportDataset(db: DbClient, now: Date = new Date()): Promise<BackupPayload> {
+	const schemaRow = (await db.queryOne<{ version: number }>(
+		'SELECT COALESCE(MAX(version), 1) AS version FROM schema_migrations'
+	))!;
 
-	const settingsRows = db.prepare('SELECT key, value FROM settings ORDER BY key ASC').all() as {
-		key: string;
-		value: string;
-	}[];
+	const settingsRows = await db.query<{ key: string; value: string }>(
+		'SELECT key, value FROM settings ORDER BY key ASC'
+	);
 	const settings: Record<string, string> = {};
 	for (const r of settingsRows) settings[r.key] = r.value;
 
@@ -212,41 +211,41 @@ export function exportDataset(db: Database.Database, now: Date = new Date()): Ba
 		exportedAt: now.toISOString(),
 		schemaVersion: schemaRow.version,
 		settings,
-		accounts: db
-			.prepare('SELECT * FROM accounts ORDER BY id ASC')
-			.all() as BackupPayload['accounts'],
-		categories: db
-			.prepare('SELECT * FROM categories ORDER BY id ASC')
-			.all() as BackupPayload['categories'],
-		tags: db.prepare('SELECT * FROM tags ORDER BY id ASC').all() as BackupPayload['tags'],
-		payees: db.prepare('SELECT * FROM payees ORDER BY id ASC').all() as BackupPayload['payees'],
-		schedules: db
-			.prepare('SELECT * FROM schedules ORDER BY id ASC')
-			.all() as BackupPayload['schedules'],
-		scheduleLines: db
-			.prepare('SELECT * FROM schedule_lines ORDER BY schedule_id ASC, position ASC')
-			.all() as BackupPayload['scheduleLines'],
-		scheduleLineTags: db
-			.prepare('SELECT * FROM schedule_line_tags ORDER BY line_id ASC, tag_id ASC')
-			.all() as BackupPayload['scheduleLineTags'],
-		transactions: db
-			.prepare('SELECT * FROM transactions ORDER BY date ASC, id ASC')
-			.all() as BackupPayload['transactions'],
-		transactionLines: db
-			.prepare('SELECT * FROM transaction_lines ORDER BY transaction_id ASC, position ASC')
-			.all() as BackupPayload['transactionLines'],
-		lineTags: db
-			.prepare('SELECT * FROM line_tags ORDER BY line_id ASC, tag_id ASC')
-			.all() as BackupPayload['lineTags'],
-		calendarYears: db
-			.prepare('SELECT * FROM calendar_years ORDER BY year ASC')
-			.all() as BackupPayload['calendarYears'],
-		calendarDays: db
-			.prepare('SELECT * FROM calendar_days ORDER BY date ASC')
-			.all() as BackupPayload['calendarDays'],
-		reconciliations: db
-			.prepare('SELECT * FROM reconciliations ORDER BY date ASC, id ASC')
-			.all() as BackupPayload['reconciliations']
+		accounts: await db.query<BackupPayload['accounts'][number]>(
+			'SELECT * FROM accounts ORDER BY id ASC'
+		),
+		categories: await db.query<BackupPayload['categories'][number]>(
+			'SELECT * FROM categories ORDER BY id ASC'
+		),
+		tags: await db.query<BackupPayload['tags'][number]>('SELECT * FROM tags ORDER BY id ASC'),
+		payees: await db.query<BackupPayload['payees'][number]>('SELECT * FROM payees ORDER BY id ASC'),
+		schedules: await db.query<BackupPayload['schedules'][number]>(
+			'SELECT * FROM schedules ORDER BY id ASC'
+		),
+		scheduleLines: await db.query<BackupPayload['scheduleLines'][number]>(
+			'SELECT * FROM schedule_lines ORDER BY schedule_id ASC, position ASC'
+		),
+		scheduleLineTags: await db.query<BackupPayload['scheduleLineTags'][number]>(
+			'SELECT * FROM schedule_line_tags ORDER BY line_id ASC, tag_id ASC'
+		),
+		transactions: await db.query<BackupPayload['transactions'][number]>(
+			'SELECT * FROM transactions ORDER BY date ASC, id ASC'
+		),
+		transactionLines: await db.query<BackupPayload['transactionLines'][number]>(
+			'SELECT * FROM transaction_lines ORDER BY transaction_id ASC, position ASC'
+		),
+		lineTags: await db.query<BackupPayload['lineTags'][number]>(
+			'SELECT * FROM line_tags ORDER BY line_id ASC, tag_id ASC'
+		),
+		calendarYears: await db.query<BackupPayload['calendarYears'][number]>(
+			'SELECT * FROM calendar_years ORDER BY year ASC'
+		),
+		calendarDays: await db.query<BackupPayload['calendarDays'][number]>(
+			'SELECT * FROM calendar_days ORDER BY date ASC'
+		),
+		reconciliations: await db.query<BackupPayload['reconciliations'][number]>(
+			'SELECT * FROM reconciliations ORDER BY date ASC, id ASC'
+		)
 	};
 }
 
@@ -603,11 +602,11 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
  * and atomically replace all data. On any validation or persistence error, the prior
  * dataset remains completely untouched.
  */
-export function restoreDataset(
-	db: Database.Database,
+export async function restoreDataset(
+	db: DbClient,
 	rawPayload: unknown,
 	options?: { safetyBackupDir?: string; now?: Date }
-): RestoreResult {
+): Promise<RestoreResult> {
 	const data = validateBackupPayload(rawPayload);
 	const now = options?.now ?? new Date();
 
@@ -615,201 +614,200 @@ export function restoreDataset(
 	let safetyBackupPath: string | null = null;
 	const backupDir =
 		options?.safetyBackupDir ??
-		(db.name && db.name !== ':memory:' ? path.join(path.dirname(db.name), 'backups') : null);
+		process.env.BACKUP_DIR ??
+		(db.sqlitePath && db.sqlitePath !== ':memory:'
+			? path.join(path.dirname(db.sqlitePath), 'backups')
+			: null);
 	if (backupDir) {
 		mkdirSync(backupDir, { recursive: true });
 		const stamp = now.toISOString().replace(/[:.]/g, '-');
 		safetyBackupPath = path.join(backupDir, `pre-restore-${stamp}.json`);
-		const currentSnapshot = exportDataset(db, now);
+		const currentSnapshot = await exportDataset(db, now);
 		writeFileSync(safetyBackupPath, JSON.stringify(currentSnapshot, null, 2), 'utf8');
 	}
 
-	db.transaction(() => {
+	await db.transaction(async (tx) => {
 		// Delete in FK-safe order
-		db.exec(`
-			DELETE FROM reconciliations;
-			DELETE FROM line_tags;
-			DELETE FROM transaction_lines;
-			DELETE FROM transactions;
-			DELETE FROM schedule_line_tags;
-			DELETE FROM schedule_lines;
-			DELETE FROM schedules;
-			DELETE FROM calendar_days;
-			DELETE FROM calendar_years;
-			DELETE FROM payees;
-			DELETE FROM tags;
-			DELETE FROM categories;
-			DELETE FROM accounts;
-			DELETE FROM idempotency_keys;
-			DELETE FROM settings;
-		`);
+		for (const table of [
+			'reconciliations',
+			'line_tags',
+			'transaction_lines',
+			'transactions',
+			'schedule_line_tags',
+			'schedule_lines',
+			'schedules',
+			'calendar_days',
+			'calendar_years',
+			'payees',
+			'tags',
+			'categories',
+			'accounts',
+			'idempotency_keys',
+			'settings'
+		]) {
+			await tx.execute(`DELETE FROM ${table}`);
+		}
 
-		const insSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)');
 		for (const [k, v] of Object.entries(data.settings)) {
-			insSetting.run(k, v);
+			await tx.execute('INSERT INTO settings (key, value) VALUES (?, ?)', [k, v]);
 		}
 
-		const insAccount = db.prepare(
-			`INSERT INTO accounts (id, name, name_normalized, class, type, notes, archived, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		);
 		for (const a of data.accounts) {
-			insAccount.run(
-				a.id,
-				a.name,
-				a.name_normalized,
-				a.class,
-				a.type,
-				a.notes ?? null,
-				a.archived,
-				a.created_at,
-				a.updated_at
+			await tx.execute(
+				`INSERT INTO accounts (id, name, name_normalized, class, type, notes, archived, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				[
+					a.id,
+					a.name,
+					a.name_normalized,
+					a.class,
+					a.type,
+					a.notes ?? null,
+					a.archived,
+					a.created_at,
+					a.updated_at
+				]
 			);
 		}
 
-		const insCategory = db.prepare(
-			`INSERT INTO categories (id, name, name_normalized, archived, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`
-		);
 		for (const c of data.categories) {
-			insCategory.run(c.id, c.name, c.name_normalized, c.archived, c.created_at, c.updated_at);
+			await tx.execute(
+				`INSERT INTO categories (id, name, name_normalized, archived, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				[c.id, c.name, c.name_normalized, c.archived, c.created_at, c.updated_at]
+			);
 		}
 
-		const insTag = db.prepare(
-			`INSERT INTO tags (id, name, name_normalized, archived, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`
-		);
 		for (const t of data.tags) {
-			insTag.run(t.id, t.name, t.name_normalized, t.archived, t.created_at, t.updated_at);
+			await tx.execute(
+				`INSERT INTO tags (id, name, name_normalized, archived, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				[t.id, t.name, t.name_normalized, t.archived, t.created_at, t.updated_at]
+			);
 		}
 
-		const insPayee = db.prepare(
-			`INSERT INTO payees (id, name, name_normalized, last_category_id, archived, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`
-		);
 		for (const p of data.payees) {
-			insPayee.run(
-				p.id,
-				p.name,
-				p.name_normalized,
-				p.last_category_id,
-				p.archived,
-				p.created_at,
-				p.updated_at
+			await tx.execute(
+				`INSERT INTO payees (id, name, name_normalized, last_category_id, archived, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				[
+					p.id,
+					p.name,
+					p.name_normalized,
+					p.last_category_id,
+					p.archived,
+					p.created_at,
+					p.updated_at
+				]
 			);
 		}
 
-		const insSchedule = db.prepare(
-			`INSERT INTO schedules
-			 (id, kind, account_id, to_account_id, payee_id, amount, notes, frequency, interval,
-			  anchor_date, end_date, end_after_count, working_day_rule, next_occurrence, active, version,
-			  created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		);
 		for (const s of data.schedules) {
-			insSchedule.run(
-				s.id,
-				s.kind,
-				s.account_id,
-				s.to_account_id,
-				s.payee_id,
-				s.amount,
-				s.notes,
-				s.frequency,
-				s.interval,
-				s.anchor_date,
-				s.end_date,
-				s.end_after_count,
-				s.working_day_rule,
-				s.next_occurrence,
-				s.active,
-				s.version,
-				s.created_at,
-				s.updated_at
+			await tx.execute(
+				`INSERT INTO schedules
+				 (id, kind, account_id, to_account_id, payee_id, amount, notes, frequency, interval,
+				  anchor_date, end_date, end_after_count, working_day_rule, next_occurrence, active, version,
+				  created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				[
+					s.id,
+					s.kind,
+					s.account_id,
+					s.to_account_id,
+					s.payee_id,
+					s.amount,
+					s.notes,
+					s.frequency,
+					s.interval,
+					s.anchor_date,
+					s.end_date,
+					s.end_after_count,
+					s.working_day_rule,
+					s.next_occurrence,
+					s.active,
+					s.version,
+					s.created_at,
+					s.updated_at
+				]
 			);
 		}
 
-		const insSchLine = db.prepare(
-			`INSERT INTO schedule_lines (id, schedule_id, position, amount, category_id, memo)
-			 VALUES (?, ?, ?, ?, ?, ?)`
-		);
 		for (const l of data.scheduleLines) {
-			insSchLine.run(l.id, l.schedule_id, l.position, l.amount, l.category_id, l.memo);
+			await tx.execute(
+				`INSERT INTO schedule_lines (id, schedule_id, position, amount, category_id, memo)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				[l.id, l.schedule_id, l.position, l.amount, l.category_id, l.memo]
+			);
 		}
 
-		const insSchLineTag = db.prepare(
-			'INSERT INTO schedule_line_tags (line_id, tag_id) VALUES (?, ?)'
-		);
 		for (const slt of data.scheduleLineTags) {
-			insSchLineTag.run(slt.line_id, slt.tag_id);
+			await tx.execute('INSERT INTO schedule_line_tags (line_id, tag_id) VALUES (?, ?)', [
+				slt.line_id,
+				slt.tag_id
+			]);
 		}
 
-		const insTxn = db.prepare(
-			`INSERT INTO transactions
-			 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, schedule_id, schedule_occurrence, version, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		);
 		for (const t of data.transactions) {
-			insTxn.run(
-				t.id,
-				t.account_id,
-				t.date,
-				t.amount,
-				t.kind,
-				t.payee_id,
-				t.notes,
-				t.cleared,
-				t.transfer_id,
-				t.schedule_id,
-				t.schedule_occurrence,
-				t.version,
-				t.created_at,
-				t.updated_at
+			await tx.execute(
+				`INSERT INTO transactions
+				 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, schedule_id, schedule_occurrence, version, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				[
+					t.id,
+					t.account_id,
+					t.date,
+					t.amount,
+					t.kind,
+					t.payee_id,
+					t.notes,
+					t.cleared,
+					t.transfer_id,
+					t.schedule_id,
+					t.schedule_occurrence,
+					t.version,
+					t.created_at,
+					t.updated_at
+				]
 			);
 		}
 
-		const insLine = db.prepare(
-			`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-			 VALUES (?, ?, ?, ?, ?, ?)`
-		);
 		for (const l of data.transactionLines) {
-			insLine.run(l.id, l.transaction_id, l.position, l.amount, l.category_id, l.memo);
-		}
-
-		const insLineTag = db.prepare('INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?)');
-		for (const lt of data.lineTags) {
-			insLineTag.run(lt.line_id, lt.tag_id);
-		}
-
-		const insCalYear = db.prepare(
-			'INSERT INTO calendar_years (year, source, note, updated_at) VALUES (?, ?, ?, ?)'
-		);
-		for (const y of data.calendarYears) {
-			insCalYear.run(y.year, y.source, y.note, y.updated_at);
-		}
-
-		const insCalDay = db.prepare(
-			'INSERT INTO calendar_days (date, day_type, name, source, updated_at) VALUES (?, ?, ?, ?, ?)'
-		);
-		for (const d of data.calendarDays) {
-			insCalDay.run(d.date, d.day_type, d.name, d.source, d.updated_at);
-		}
-
-		const insRec = db.prepare(
-			`INSERT INTO reconciliations (id, account_id, date, confirmed_balance, adjustment_transaction_id, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`
-		);
-		for (const r of data.reconciliations) {
-			insRec.run(
-				r.id,
-				r.account_id,
-				r.date,
-				r.confirmed_balance,
-				r.adjustment_transaction_id,
-				r.created_at
+			await tx.execute(
+				`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				[l.id, l.transaction_id, l.position, l.amount, l.category_id, l.memo]
 			);
 		}
-	})();
+
+		for (const lt of data.lineTags) {
+			await tx.execute('INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?)', [
+				lt.line_id,
+				lt.tag_id
+			]);
+		}
+
+		for (const y of data.calendarYears) {
+			await tx.execute(
+				'INSERT INTO calendar_years (year, source, note, updated_at) VALUES (?, ?, ?, ?)',
+				[y.year, y.source, y.note, y.updated_at]
+			);
+		}
+
+		for (const d of data.calendarDays) {
+			await tx.execute(
+				'INSERT INTO calendar_days (date, day_type, name, source, updated_at) VALUES (?, ?, ?, ?, ?)',
+				[d.date, d.day_type, d.name, d.source, d.updated_at]
+			);
+		}
+
+		for (const r of data.reconciliations) {
+			await tx.execute(
+				`INSERT INTO reconciliations (id, account_id, date, confirmed_balance, adjustment_transaction_id, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				[r.id, r.account_id, r.date, r.confirmed_balance, r.adjustment_transaction_id, r.created_at]
+			);
+		}
+	});
 
 	return {
 		safetyBackupPath,

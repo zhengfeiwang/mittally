@@ -1,5 +1,5 @@
 import { argon2Sync, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type Database from 'better-sqlite3';
+import type { DbClient } from '../db/client.ts';
 import { AppError } from './errors.ts';
 
 export const SESSION_COOKIE_NAME = 'mittally_session';
@@ -89,9 +89,10 @@ export function verifyPassword(password: string, encoded: string): boolean {
 	return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-export function isPasswordConfigured(db: Database.Database): boolean {
-	const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(OWNER_PASSWORD_KEY) as
-		{ value: string } | undefined;
+export async function isPasswordConfigured(db: DbClient): Promise<boolean> {
+	const row = await db.queryOne<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+		OWNER_PASSWORD_KEY
+	]);
 	return Boolean(row?.value);
 }
 
@@ -101,46 +102,48 @@ export function isPasswordConfigured(db: Database.Database): boolean {
  * - AUTH_REQUIRED=true, OR
  * - NODE_ENV=production (fail-closed: production can never boot open without a password).
  */
-export function isAuthEnforced(db: Database.Database): boolean {
-	if (isPasswordConfigured(db)) return true;
+export async function isAuthEnforced(db: DbClient): Promise<boolean> {
+	if (await isPasswordConfigured(db)) return true;
 	if (process.env.AUTH_REQUIRED === 'true') return true;
 	if (process.env.NODE_ENV === 'production') return true;
 	return false;
 }
 
-export function setOwnerPassword(
-	db: Database.Database,
+export async function setOwnerPassword(
+	db: DbClient,
 	newPassword: string,
 	options: { keepSessionToken?: string | null; now?: Date } = {}
-): void {
+): Promise<void> {
 	const now = options.now ?? new Date();
 	const ts = now.toISOString();
 	const encoded = hashPassword(newPassword);
 	const keepHash = options.keepSessionToken ? hashSessionToken(options.keepSessionToken) : null;
 
-	db.transaction(() => {
-		db.prepare(
+	await db.transaction(async (tx) => {
+		await tx.execute(
 			`INSERT INTO app_settings (key, value, updated_at)
 			 VALUES (?, ?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-		).run(OWNER_PASSWORD_KEY, encoded, ts);
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+			[OWNER_PASSWORD_KEY, encoded, ts]
+		);
 
 		if (keepHash) {
-			db.prepare('DELETE FROM sessions WHERE token_hash != ?').run(keepHash);
+			await tx.execute('DELETE FROM sessions WHERE token_hash != ?', [keepHash]);
 		} else {
-			db.prepare('DELETE FROM sessions').run();
+			await tx.execute('DELETE FROM sessions');
 		}
-	})();
+	});
 }
 
-export function changeOwnerPassword(
-	db: Database.Database,
+export async function changeOwnerPassword(
+	db: DbClient,
 	input: { currentPassword?: string; newPassword: string },
 	currentSessionToken: string | null,
 	now: Date = new Date()
-): void {
-	const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(OWNER_PASSWORD_KEY) as
-		{ value: string } | undefined;
+): Promise<void> {
+	const row = await db.queryOne<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+		OWNER_PASSWORD_KEY
+	]);
 
 	if (row?.value) {
 		if (!input.currentPassword || !verifyPassword(input.currentPassword, row.value)) {
@@ -150,15 +153,15 @@ export function changeOwnerPassword(
 		}
 	}
 
-	setOwnerPassword(db, input.newPassword, { keepSessionToken: currentSessionToken, now });
+	await setOwnerPassword(db, input.newPassword, { keepSessionToken: currentSessionToken, now });
 }
 
-export function login(
-	db: Database.Database,
+export async function login(
+	db: DbClient,
 	password: string,
 	clientKey: string,
 	now: Date = new Date()
-): { token: string; expiresAt: string } {
+): Promise<{ token: string; expiresAt: string }> {
 	const nowMs = now.getTime();
 	const key = clientKey || 'default';
 	const limit = loginRateLimits.get(key);
@@ -171,8 +174,9 @@ export function login(
 		);
 	}
 
-	const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(OWNER_PASSWORD_KEY) as
-		{ value: string } | undefined;
+	const row = await db.queryOne<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [
+		OWNER_PASSWORD_KEY
+	]);
 
 	if (!row?.value) {
 		throw new AppError(
@@ -202,51 +206,53 @@ export function login(
 	const ts = now.toISOString();
 	const expiresAt = new Date(nowMs + SESSION_TTL_MS).toISOString();
 
-	db.transaction(() => {
-		db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(ts);
-		db.prepare(
+	await db.transaction(async (tx) => {
+		await tx.execute('DELETE FROM sessions WHERE expires_at <= ?', [ts]);
+		await tx.execute(
 			`INSERT INTO sessions (token_hash, created_at, expires_at, last_seen_at)
-			 VALUES (?, ?, ?, ?)`
-		).run(tokenHash, ts, expiresAt, ts);
-	})();
+			 VALUES (?, ?, ?, ?)`,
+			[tokenHash, ts, expiresAt, ts]
+		);
+	});
 
 	return { token, expiresAt };
 }
 
-export function validateSession(
-	db: Database.Database,
+export async function validateSession(
+	db: DbClient,
 	token: string | null | undefined,
 	now: Date = new Date()
-): boolean {
+): Promise<boolean> {
 	if (!token) return false;
 	const tokenHash = hashSessionToken(token);
-	const row = db
-		.prepare('SELECT expires_at, last_seen_at FROM sessions WHERE token_hash = ?')
-		.get(tokenHash) as { expires_at: string; last_seen_at: string } | undefined;
+	const row = await db.queryOne<{ expires_at: string; last_seen_at: string }>(
+		'SELECT expires_at, last_seen_at FROM sessions WHERE token_hash = ?',
+		[tokenHash]
+	);
 
 	if (!row) return false;
 
 	const nowMs = now.getTime();
 	const expiresMs = Date.parse(row.expires_at);
 	if (Number.isNaN(expiresMs) || expiresMs <= nowMs) {
-		db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+		await db.execute('DELETE FROM sessions WHERE token_hash = ?', [tokenHash]);
 		return false;
 	}
 
 	const lastSeenMs = Date.parse(row.last_seen_at);
 	if (Number.isNaN(lastSeenMs) || nowMs - lastSeenMs >= ROLLING_REFRESH_THRESHOLD_MS) {
 		const nextExpires = new Date(nowMs + SESSION_TTL_MS).toISOString();
-		db.prepare('UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE token_hash = ?').run(
+		await db.execute('UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE token_hash = ?', [
 			nextExpires,
 			now.toISOString(),
 			tokenHash
-		);
+		]);
 	}
 
 	return true;
 }
 
-export function logout(db: Database.Database, token: string | null | undefined): void {
+export async function logout(db: DbClient, token: string | null | undefined): Promise<void> {
 	if (!token) return;
-	db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashSessionToken(token));
+	await db.execute('DELETE FROM sessions WHERE token_hash = ?', [hashSessionToken(token)]);
 }

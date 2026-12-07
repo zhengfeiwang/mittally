@@ -3,10 +3,10 @@ import { isPasswordConfigured } from '$lib/server/services/auth';
 import { getCalendarState } from '$lib/server/services/calendar';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = () => {
-	const db = getDb();
+export const load: PageServerLoad = async () => {
+	const db = await getDb();
 	return {
-		calendar: getCalendarState(db),
-		passwordConfigured: isPasswordConfigured(db)
+		calendar: await getCalendarState(db),
+		passwordConfigured: await isPasswordConfigured(db)
 	};
 };

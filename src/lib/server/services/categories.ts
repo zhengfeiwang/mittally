@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
 import type { CategorySummary } from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { validateEntityName } from '../domain/names.ts';
 import { AppError } from './errors.ts';
 
@@ -53,42 +53,43 @@ function toSummary(row: CategoryRow): CategorySummary {
 	};
 }
 
-export function listCategories(db: Database.Database, includeArchived = true): CategorySummary[] {
+export async function listCategories(
+	db: DbClient,
+	includeArchived = true
+): Promise<CategorySummary[]> {
 	const where = includeArchived ? '' : 'WHERE c.archived = 0';
-	const rows = db
-		.prepare(
-			`${SELECT_CATEGORIES}
-			 ${where}
-			 GROUP BY c.id
-			 ORDER BY c.archived ASC, c.name_normalized ASC`
-		)
-		.all() as CategoryRow[];
+	const rows = await db.query<CategoryRow>(
+		`${SELECT_CATEGORIES}
+		 ${where}
+		 GROUP BY c.id
+		 ORDER BY c.archived ASC, c.name_normalized ASC`
+	);
 	return rows.map(toSummary);
 }
 
-export function getCategory(db: Database.Database, id: string): CategorySummary | null {
-	const row = db
-		.prepare(
-			`${SELECT_CATEGORIES}
-			 WHERE c.id = ?
-			 GROUP BY c.id`
-		)
-		.get(id) as CategoryRow | undefined;
+export async function getCategory(db: DbClient, id: string): Promise<CategorySummary | null> {
+	const row = await db.queryOne<CategoryRow>(
+		`${SELECT_CATEGORIES}
+		 WHERE c.id = ?
+		 GROUP BY c.id`,
+		[id]
+	);
 	return row ? toSummary(row) : null;
 }
 
-export function createCategory(
-	db: Database.Database,
+export async function createCategory(
+	db: DbClient,
 	rawName: string,
 	now: Date = new Date()
-): CategorySummary {
+): Promise<CategorySummary> {
 	const validated = validateEntityName(rawName ?? '', 'Category name');
 	if (!validated.ok) {
 		throw new AppError('VALIDATION', validated.error, { fieldErrors: { name: validated.error } });
 	}
-	const existing = db
-		.prepare('SELECT id FROM categories WHERE name_normalized = ?')
-		.get(validated.normalized);
+	const existing = await db.queryOne<{ id: string }>(
+		'SELECT id FROM categories WHERE name_normalized = ?',
+		[validated.normalized]
+	);
 	if (existing) {
 		throw new AppError('CONFLICT', 'A category with this name already exists', {
 			fieldErrors: { name: 'A category with this name already exists' }
@@ -97,21 +98,22 @@ export function createCategory(
 
 	const id = randomUUID();
 	const ts = now.toISOString();
-	db.prepare(
+	await db.execute(
 		`INSERT INTO categories (id, name, name_normalized, archived, created_at, updated_at)
-		 VALUES (?, ?, ?, 0, ?, ?)`
-	).run(id, validated.display, validated.normalized, ts, ts);
+		 VALUES (?, ?, ?, 0, ?, ?)`,
+		[id, validated.display, validated.normalized, ts, ts]
+	);
 
-	return getCategory(db, id)!;
+	return (await getCategory(db, id))!;
 }
 
-export function renameCategory(
-	db: Database.Database,
+export async function renameCategory(
+	db: DbClient,
 	id: string,
 	rawName: string,
 	now: Date = new Date()
-): CategorySummary {
-	const current = getCategory(db, id);
+): Promise<CategorySummary> {
+	const current = await getCategory(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Category not found');
 
 	const validated = validateEntityName(rawName ?? '', 'Category name');
@@ -119,52 +121,54 @@ export function renameCategory(
 		throw new AppError('VALIDATION', validated.error, { fieldErrors: { name: validated.error } });
 	}
 
-	const conflict = db
-		.prepare('SELECT id FROM categories WHERE name_normalized = ? AND id <> ?')
-		.get(validated.normalized, id);
+	const conflict = await db.queryOne<{ id: string }>(
+		'SELECT id FROM categories WHERE name_normalized = ? AND id <> ?',
+		[validated.normalized, id]
+	);
 	if (conflict) {
 		throw new AppError('CONFLICT', 'Another category already uses this name', {
 			fieldErrors: { name: 'Another category already uses this name' }
 		});
 	}
 
-	db.prepare(
-		'UPDATE categories SET name = ?, name_normalized = ?, updated_at = ? WHERE id = ?'
-	).run(validated.display, validated.normalized, now.toISOString(), id);
+	await db.execute(
+		'UPDATE categories SET name = ?, name_normalized = ?, updated_at = ? WHERE id = ?',
+		[validated.display, validated.normalized, now.toISOString(), id]
+	);
 
-	return getCategory(db, id)!;
+	return (await getCategory(db, id))!;
 }
 
-export function archiveCategory(
-	db: Database.Database,
+export async function archiveCategory(
+	db: DbClient,
 	id: string,
 	now: Date = new Date()
-): CategorySummary {
-	const current = getCategory(db, id);
+): Promise<CategorySummary> {
+	const current = await getCategory(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Category not found');
-	db.prepare('UPDATE categories SET archived = 1, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE categories SET archived = 1, updated_at = ? WHERE id = ?', [
 		now.toISOString(),
 		id
-	);
-	return getCategory(db, id)!;
+	]);
+	return (await getCategory(db, id))!;
 }
 
-export function restoreCategory(
-	db: Database.Database,
+export async function restoreCategory(
+	db: DbClient,
 	id: string,
 	now: Date = new Date()
-): CategorySummary {
-	const current = getCategory(db, id);
+): Promise<CategorySummary> {
+	const current = await getCategory(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Category not found');
-	db.prepare('UPDATE categories SET archived = 0, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE categories SET archived = 0, updated_at = ? WHERE id = ?', [
 		now.toISOString(),
 		id
-	);
-	return getCategory(db, id)!;
+	]);
+	return (await getCategory(db, id))!;
 }
 
-export function deleteCategory(db: Database.Database, id: string): void {
-	const current = getCategory(db, id);
+export async function deleteCategory(db: DbClient, id: string): Promise<void> {
+	const current = await getCategory(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Category not found');
 	if (current.usageCount > 0) {
 		throw new AppError(
@@ -172,5 +176,5 @@ export function deleteCategory(db: Database.Database, id: string): void {
 			'Cannot delete a category that is used by transactions or schedules; archive it instead.'
 		);
 	}
-	db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+	await db.execute('DELETE FROM categories WHERE id = ?', [id]);
 }

@@ -5,14 +5,14 @@ import { isAuthEnforced, SESSION_COOKIE_NAME, validateSession } from '$lib/serve
 const PUBLIC_PATHS = new Set(['/login', '/api/auth/login', '/api/auth/logout', '/api/health']);
 
 export async function init(): Promise<void> {
-	getDb();
+	await getDb();
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
-	const db = getDb();
-	const authEnforced = isAuthEnforced(db);
+	const db = await getDb();
+	const authEnforced = await isAuthEnforced(db);
 	const token = event.cookies.get(SESSION_COOKIE_NAME) ?? null;
-	const authenticated = token ? validateSession(db, token) : false;
+	const authenticated = token ? await validateSession(db, token) : false;
 
 	event.locals = {
 		authenticated,

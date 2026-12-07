@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
 import type { TagRef, TagWithSummary } from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { validateTagName } from '../domain/names.ts';
 import { AppError } from './errors.ts';
 
@@ -26,35 +26,33 @@ function toTagRef(row: TagRow): TagRef {
 	};
 }
 
-export function listTags(db: Database.Database, includeArchived = true): TagWithSummary[] {
+export async function listTags(db: DbClient, includeArchived = true): Promise<TagWithSummary[]> {
 	const where = includeArchived ? '' : 'WHERE tg.archived = 0';
-	const rows = db
-		.prepare(
-			`SELECT
-				tg.id,
-				tg.name,
-				tg.archived,
-				(
-					(SELECT COUNT(*) FROM line_tags lt WHERE lt.tag_id = tg.id) +
-					(SELECT COUNT(*) FROM schedule_line_tags slt WHERE slt.tag_id = tg.id)
-				) AS usage_count,
-				COUNT(ord.line_id) AS line_count,
-				COUNT(DISTINCT ord.transaction_id) AS txn_count,
-				COALESCE(SUM(CASE WHEN ord.amount > 0 THEN ord.amount ELSE 0 END), 0) AS money_in,
-				COALESCE(SUM(CASE WHEN ord.amount < 0 THEN -ord.amount ELSE 0 END), 0) AS money_out
-			 FROM tags tg
-			 LEFT JOIN (
-				SELECT lt.tag_id, l.id AS line_id, l.transaction_id, l.amount
-				FROM line_tags lt
-				JOIN transaction_lines l ON l.id = lt.line_id
-				JOIN transactions t ON t.id = l.transaction_id
-				WHERE t.kind = 'ordinary'
-			 ) ord ON ord.tag_id = tg.id
-			 ${where}
-			 GROUP BY tg.id
-			 ORDER BY tg.archived ASC, tg.name_normalized ASC`
-		)
-		.all() as TagSummaryRow[];
+	const rows = await db.query<TagSummaryRow>(
+		`SELECT
+			tg.id,
+			tg.name,
+			tg.archived,
+			(
+				(SELECT COUNT(*) FROM line_tags lt WHERE lt.tag_id = tg.id) +
+				(SELECT COUNT(*) FROM schedule_line_tags slt WHERE slt.tag_id = tg.id)
+			) AS usage_count,
+			COUNT(ord.line_id) AS line_count,
+			COUNT(DISTINCT ord.transaction_id) AS txn_count,
+			COALESCE(SUM(CASE WHEN ord.amount > 0 THEN ord.amount ELSE 0 END), 0) AS money_in,
+			COALESCE(SUM(CASE WHEN ord.amount < 0 THEN -ord.amount ELSE 0 END), 0) AS money_out
+		 FROM tags tg
+		 LEFT JOIN (
+			SELECT lt.tag_id, l.id AS line_id, l.transaction_id, l.amount
+			FROM line_tags lt
+			JOIN transaction_lines l ON l.id = lt.line_id
+			JOIN transactions t ON t.id = l.transaction_id
+			WHERE t.kind = 'ordinary'
+		 ) ord ON ord.tag_id = tg.id
+		 ${where}
+		 GROUP BY tg.id
+		 ORDER BY tg.archived ASC, tg.name_normalized ASC`
+	);
 
 	return rows.map((row) => ({
 		...toTagRef(row),
@@ -69,9 +67,8 @@ export function listTags(db: Database.Database, includeArchived = true): TagWith
 	}));
 }
 
-export function getTag(db: Database.Database, id: string): TagRef | null {
-	const row = db.prepare('SELECT id, name, archived FROM tags WHERE id = ?').get(id) as
-		TagRow | undefined;
+export async function getTag(db: DbClient, id: string): Promise<TagRef | null> {
+	const row = await db.queryOne<TagRow>('SELECT id, name, archived FROM tags WHERE id = ?', [id]);
 	return row ? toTagRef(row) : null;
 }
 
@@ -79,11 +76,11 @@ export function getTag(db: Database.Database, id: string): TagRef | null {
  * Find an existing tag by case-insensitive normalized name or create a new one (TAG-01/TAG-02).
  * Rejects assigning an archived tag (TAG-09).
  */
-export function findOrCreateTag(
-	db: Database.Database,
+export async function findOrCreateTag(
+	db: DbClient,
 	rawName: string,
 	now: Date = new Date()
-): { tag: TagRef; created: boolean } {
+): Promise<{ tag: TagRef; created: boolean }> {
 	const validated = validateTagName(rawName);
 	if (!validated.ok) {
 		throw new AppError('VALIDATION', validated.error, {
@@ -91,9 +88,10 @@ export function findOrCreateTag(
 		});
 	}
 
-	const existing = db
-		.prepare('SELECT id, name, archived FROM tags WHERE name_normalized = ?')
-		.get(validated.normalized) as TagRow | undefined;
+	const existing = await db.queryOne<TagRow>(
+		'SELECT id, name, archived FROM tags WHERE name_normalized = ?',
+		[validated.normalized]
+	);
 
 	if (existing) {
 		if (existing.archived === 1) {
@@ -108,10 +106,11 @@ export function findOrCreateTag(
 
 	const id = randomUUID();
 	const timestamp = now.toISOString();
-	db.prepare(
+	await db.execute(
 		`INSERT INTO tags (id, name, name_normalized, archived, created_at, updated_at)
-		 VALUES (?, ?, ?, 0, ?, ?)`
-	).run(id, validated.display, validated.normalized, timestamp, timestamp);
+		 VALUES (?, ?, ?, 0, ?, ?)`,
+		[id, validated.display, validated.normalized, timestamp, timestamp]
+	);
 
 	return {
 		tag: { id, name: validated.display, archived: false },
@@ -120,13 +119,13 @@ export function findOrCreateTag(
 }
 
 /** TAG-08: Rename without changing IDs or memberships; reject collisions (never silently merge). */
-export function renameTag(
-	db: Database.Database,
+export async function renameTag(
+	db: DbClient,
 	id: string,
 	rawName: string,
 	now: Date = new Date()
-): TagRef {
-	const current = getTag(db, id);
+): Promise<TagRef> {
+	const current = await getTag(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Tag not found');
 
 	const validated = validateTagName(rawName);
@@ -134,65 +133,74 @@ export function renameTag(
 		throw new AppError('VALIDATION', validated.error, { fieldErrors: { name: validated.error } });
 	}
 
-	const conflict = db
-		.prepare('SELECT id FROM tags WHERE name_normalized = ? AND id <> ?')
-		.get(validated.normalized, id);
+	const conflict = await db.queryOne<{ id: string }>(
+		'SELECT id FROM tags WHERE name_normalized = ? AND id <> ?',
+		[validated.normalized, id]
+	);
 	if (conflict) {
 		throw new AppError('CONFLICT', 'Another tag already uses this name', {
 			fieldErrors: { name: 'Another tag already uses this name' }
 		});
 	}
 
-	db.prepare('UPDATE tags SET name = ?, name_normalized = ?, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE tags SET name = ?, name_normalized = ?, updated_at = ? WHERE id = ?', [
 		validated.display,
 		validated.normalized,
 		now.toISOString(),
 		id
-	);
+	]);
 
-	return getTag(db, id)!;
+	return (await getTag(db, id))!;
 }
 
-export function archiveTag(db: Database.Database, id: string, now: Date = new Date()): TagRef {
-	const current = getTag(db, id);
+export async function archiveTag(
+	db: DbClient,
+	id: string,
+	now: Date = new Date()
+): Promise<TagRef> {
+	const current = await getTag(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Tag not found');
-	db.prepare('UPDATE tags SET archived = 1, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE tags SET archived = 1, updated_at = ? WHERE id = ?', [
 		now.toISOString(),
 		id
-	);
-	return getTag(db, id)!;
+	]);
+	return (await getTag(db, id))!;
 }
 
-export function restoreTag(db: Database.Database, id: string, now: Date = new Date()): TagRef {
-	const current = getTag(db, id);
+export async function restoreTag(
+	db: DbClient,
+	id: string,
+	now: Date = new Date()
+): Promise<TagRef> {
+	const current = await getTag(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Tag not found');
-	db.prepare('UPDATE tags SET archived = 0, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE tags SET archived = 0, updated_at = ? WHERE id = ?', [
 		now.toISOString(),
 		id
-	);
-	return getTag(db, id)!;
+	]);
+	return (await getTag(db, id))!;
 }
 
 /** TAG-10: Delete only unused tags. Used tags must be archived or unassigned first. */
-export function deleteTag(db: Database.Database, id: string): void {
-	const current = getTag(db, id);
+export async function deleteTag(db: DbClient, id: string): Promise<void> {
+	const current = await getTag(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Tag not found');
 
-	const usedInLines = (
-		db.prepare('SELECT COUNT(*) AS n FROM line_tags WHERE tag_id = ?').get(id) as { n: number }
-	).n;
-	const usedInSchedules = (
-		db.prepare('SELECT COUNT(*) AS n FROM schedule_line_tags WHERE tag_id = ?').get(id) as {
-			n: number;
-		}
-	).n;
+	const usedInLines = (await db.queryOne<{ n: number }>(
+		'SELECT COUNT(*) AS n FROM line_tags WHERE tag_id = ?',
+		[id]
+	))!.n;
+	const usedInSchedules = (await db.queryOne<{ n: number }>(
+		'SELECT COUNT(*) AS n FROM schedule_line_tags WHERE tag_id = ?',
+		[id]
+	))!.n;
 	if (usedInLines > 0 || usedInSchedules > 0) {
 		throw new AppError(
 			'CONFLICT',
 			'Cannot delete a tag with existing memberships; archive it or remove it from entries first.'
 		);
 	}
-	db.prepare('DELETE FROM tags WHERE id = ?').run(id);
+	await db.execute('DELETE FROM tags WHERE id = ?', [id]);
 }
 
 export interface BulkTagInput {
@@ -206,10 +214,10 @@ export interface BulkTagInput {
  * Applies to every line of each selected transaction.
  * If either side of a transfer is selected, applies to both sides of the pair once.
  */
-export function bulkUpdateTags(
-	db: Database.Database,
+export async function bulkUpdateTags(
+	db: DbClient,
 	input: BulkTagInput
-): { affectedTransactionCount: number; affectedLineCount: number } {
+): Promise<{ affectedTransactionCount: number; affectedLineCount: number }> {
 	const uniqueTxnIds = [...new Set(input.transactionIds.filter(Boolean))];
 	if (uniqueTxnIds.length === 0) {
 		throw new AppError('VALIDATION', 'Select at least one transaction', {
@@ -226,9 +234,9 @@ export function bulkUpdateTags(
 	let affectedTransactionCount = 0;
 	let affectedLineCount = 0;
 
-	db.transaction(() => {
+	await db.transaction(async (tx) => {
 		for (const tagId of addTagIds) {
-			const tag = getTag(db, tagId);
+			const tag = await getTag(tx, tagId);
 			if (!tag) {
 				throw new AppError('VALIDATION', 'One or more tags to add do not exist');
 			}
@@ -239,9 +247,10 @@ export function bulkUpdateTags(
 
 		// Resolve selected transactions, expanding transfers to include both sides.
 		const ph = uniqueTxnIds.map(() => '?').join(', ');
-		const selected = db
-			.prepare(`SELECT id, kind, transfer_id FROM transactions WHERE id IN (${ph})`)
-			.all(...uniqueTxnIds) as { id: string; kind: string; transfer_id: string | null }[];
+		const selected = await tx.query<{ id: string; kind: string; transfer_id: string | null }>(
+			`SELECT id, kind, transfer_id FROM transactions WHERE id IN (${ph})`,
+			uniqueTxnIds
+		);
 
 		const targetTxnIds = new Set<string>();
 		const transferIds = new Set<string>();
@@ -256,10 +265,12 @@ export function bulkUpdateTags(
 		}
 
 		if (transferIds.size > 0) {
-			const tph = [...transferIds].map(() => '?').join(', ');
-			const pairRows = db
-				.prepare(`SELECT id FROM transactions WHERE transfer_id IN (${tph})`)
-				.all(...transferIds) as { id: string }[];
+			const tIds = [...transferIds];
+			const tph = tIds.map(() => '?').join(', ');
+			const pairRows = await tx.query<{ id: string }>(
+				`SELECT id FROM transactions WHERE transfer_id IN (${tph})`,
+				tIds
+			);
 			for (const row of pairRows) {
 				targetTxnIds.add(row.id);
 			}
@@ -271,27 +282,29 @@ export function bulkUpdateTags(
 
 		const resolvedIds = [...targetTxnIds];
 		const rph = resolvedIds.map(() => '?').join(', ');
-		const lines = db
-			.prepare(`SELECT id FROM transaction_lines WHERE transaction_id IN (${rph})`)
-			.all(...resolvedIds) as { id: string }[];
-
-		const insertStmt = db.prepare(
-			'INSERT OR IGNORE INTO line_tags (line_id, tag_id) VALUES (?, ?)'
+		const lines = await tx.query<{ id: string }>(
+			`SELECT id FROM transaction_lines WHERE transaction_id IN (${rph})`,
+			resolvedIds
 		);
-		const deleteStmt = db.prepare('DELETE FROM line_tags WHERE line_id = ? AND tag_id = ?');
 
 		for (const line of lines) {
 			for (const tagId of addTagIds) {
-				insertStmt.run(line.id, tagId);
+				await tx.execute(
+					'INSERT INTO line_tags (line_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+					[line.id, tagId]
+				);
 			}
 			for (const tagId of removeTagIds) {
-				deleteStmt.run(line.id, tagId);
+				await tx.execute('DELETE FROM line_tags WHERE line_id = ? AND tag_id = ?', [
+					line.id,
+					tagId
+				]);
 			}
 		}
 
 		affectedTransactionCount = resolvedIds.length;
 		affectedLineCount = lines.length;
-	})();
+	});
 
 	return { affectedTransactionCount, affectedLineCount };
 }

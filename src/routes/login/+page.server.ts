@@ -2,8 +2,8 @@ import { getDb } from '$lib/server/db/connection';
 import { isPasswordConfigured } from '$lib/server/services/auth';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = () => {
+export const load: PageServerLoad = async () => {
 	return {
-		passwordConfigured: isPasswordConfigured(getDb())
+		passwordConfigured: await isPasswordConfigured(await getDb())
 	};
 };

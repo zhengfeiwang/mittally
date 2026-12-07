@@ -7,8 +7,8 @@ import { listTags } from '$lib/server/services/tags';
 import { listTransactions } from '$lib/server/services/transactions';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = ({ url }) => {
-	const db = getDb();
+export const load: PageServerLoad = async ({ url }) => {
+	const db = await getDb();
 	const accountId = url.searchParams.get('accountId') || undefined;
 	const categoryId = url.searchParams.get('categoryId') || undefined;
 	const payeeId = url.searchParams.get('payeeId') || undefined;
@@ -21,12 +21,12 @@ export const load: PageServerLoad = ({ url }) => {
 	const direction = dir === 'in' || dir === 'out' ? dir : undefined;
 	const q = url.searchParams.get('q') || undefined;
 
-	const { accounts } = listAccounts(db);
-	const allTags = listTags(db, true);
-	const categories = listCategories(db, true);
-	const payees = listPayees(db, true);
+	const { accounts } = await listAccounts(db);
+	const allTags = await listTags(db, true);
+	const categories = await listCategories(db, true);
+	const payees = await listPayees(db, true);
 
-	const { transactions, summary, totalCount, nextCursor, hasMore } = listTransactions(db, {
+	const { transactions, summary, totalCount, nextCursor, hasMore } = await listTransactions(db, {
 		accountId,
 		categoryId,
 		payeeId,
@@ -40,7 +40,7 @@ export const load: PageServerLoad = ({ url }) => {
 		limit: 50
 	});
 
-	const upcomingSchedules = listUpcomingOccurrences(db, 30);
+	const upcomingSchedules = await listUpcomingOccurrences(db, 30);
 
 	return {
 		accounts,

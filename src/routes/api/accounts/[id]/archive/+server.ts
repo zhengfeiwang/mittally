@@ -4,10 +4,10 @@ import { handleApiError, requireCsrfHeader } from '$lib/server/http';
 import { archiveAccount } from '$lib/server/services/accounts';
 import type { RequestHandler } from './$types';
 
-export const POST: RequestHandler = ({ params, request }) => {
+export const POST: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
-		return json(archiveAccount(getDb(), params.id));
+		return json(await archiveAccount(await getDb(), params.id));
 	} catch (err) {
 		return handleApiError(err);
 	}

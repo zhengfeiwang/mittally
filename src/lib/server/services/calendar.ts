@@ -1,4 +1,3 @@
-import type Database from 'better-sqlite3';
 import type {
 	CalendarDayRecord,
 	CalendarDayType,
@@ -6,6 +5,7 @@ import type {
 	CalendarStateResponse,
 	CalendarYearSummary
 } from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { isValidDate } from '../domain/dates.ts';
 import type { WorkingDayCalendar } from '../domain/schedule.ts';
 import { AppError } from './errors.ts';
@@ -23,12 +23,11 @@ export interface UpsertCalendarYearInput {
 	days?: CalendarDayInput[];
 }
 
-export function loadWorkingDayCalendar(db: Database.Database): WorkingDayCalendar {
-	const yearRows = db.prepare('SELECT year FROM calendar_years').all() as { year: number }[];
-	const dayRows = db.prepare('SELECT date, day_type FROM calendar_days').all() as {
-		date: string;
-		day_type: CalendarDayType;
-	}[];
+export async function loadWorkingDayCalendar(db: DbClient): Promise<WorkingDayCalendar> {
+	const yearRows = await db.query<{ year: number }>('SELECT year FROM calendar_years');
+	const dayRows = await db.query<{ date: string; day_type: CalendarDayType }>(
+		'SELECT date, day_type FROM calendar_days'
+	);
 
 	const loadedYears = new Set<number>(yearRows.map((r) => r.year));
 	const days = new Map<string, CalendarDayType>();
@@ -38,39 +37,35 @@ export function loadWorkingDayCalendar(db: Database.Database): WorkingDayCalenda
 	return { loadedYears, days };
 }
 
-export function getCalendarState(db: Database.Database): CalendarStateResponse {
-	const yearRows = db
-		.prepare(
-			`SELECT
-				cy.year,
-				cy.source,
-				cy.note,
-				cy.updated_at,
-				(SELECT COUNT(*) FROM calendar_days cd WHERE SUBSTR(cd.date, 1, 4) = CAST(cy.year AS TEXT)) AS day_count
-			 FROM calendar_years cy
-			 ORDER BY cy.year DESC`
-		)
-		.all() as {
+export async function getCalendarState(db: DbClient): Promise<CalendarStateResponse> {
+	const yearRows = await db.query<{
 		year: number;
 		source: CalendarSource;
 		note: string | null;
 		updated_at: string;
 		day_count: number;
-	}[];
+	}>(
+		`SELECT
+			cy.year,
+			cy.source,
+			cy.note,
+			cy.updated_at,
+			(SELECT COUNT(*) FROM calendar_days cd WHERE SUBSTR(cd.date, 1, 4) = CAST(cy.year AS TEXT)) AS day_count
+		 FROM calendar_years cy
+		 ORDER BY cy.year DESC`
+	);
 
-	const dayRows = db
-		.prepare(
-			`SELECT date, day_type, name, source, updated_at
-			 FROM calendar_days
-			 ORDER BY date ASC`
-		)
-		.all() as {
+	const dayRows = await db.query<{
 		date: string;
 		day_type: CalendarDayType;
 		name: string | null;
 		source: CalendarSource;
 		updated_at: string;
-	}[];
+	}>(
+		`SELECT date, day_type, name, source, updated_at
+		 FROM calendar_days
+		 ORDER BY date ASC`
+	);
 
 	const years: CalendarYearSummary[] = yearRows.map((r) => ({
 		year: r.year,
@@ -91,12 +86,12 @@ export function getCalendarState(db: Database.Database): CalendarStateResponse {
 	return { years, days };
 }
 
-export function upsertCalendarYear(
-	db: Database.Database,
+export async function upsertCalendarYear(
+	db: DbClient,
 	year: number,
 	input: UpsertCalendarYearInput = {},
 	now: Date = new Date()
-): CalendarStateResponse {
+): Promise<CalendarStateResponse> {
 	if (!Number.isInteger(year) || year < 1970 || year > 2100) {
 		throw new AppError('VALIDATION', 'Year must be an integer between 1970 and 2100', {
 			fieldErrors: { year: 'Invalid year' }
@@ -119,50 +114,53 @@ export function upsertCalendarYear(
 	}
 
 	const ts = now.toISOString();
-	db.transaction(() => {
-		db.prepare(
+	await db.transaction(async (tx) => {
+		await tx.execute(
 			`INSERT INTO calendar_years (year, source, note, updated_at)
 			 VALUES (?, ?, ?, ?)
 			 ON CONFLICT(year) DO UPDATE SET
 			   source = CASE WHEN calendar_years.source = 'owner' AND excluded.source = 'bundled' THEN 'owner' ELSE excluded.source END,
 			   note = COALESCE(excluded.note, calendar_years.note),
-			   updated_at = excluded.updated_at`
-		).run(year, source, input.note?.trim() || null, ts);
+			   updated_at = excluded.updated_at`,
+			[year, source, input.note?.trim() || null, ts]
+		);
 
 		if (input.days !== undefined) {
 			if (source === 'bundled') {
 				// CAL-02: Owner edits take precedence over bundled data.
-				db.prepare(
-					`DELETE FROM calendar_days WHERE SUBSTR(date, 1, 4) = ? AND source = 'bundled'`
-				).run(String(year));
-				const insert = db.prepare(
-					`INSERT OR IGNORE INTO calendar_days (date, day_type, name, source, updated_at)
-					 VALUES (?, ?, ?, 'bundled', ?)`
+				await tx.execute(
+					`DELETE FROM calendar_days WHERE SUBSTR(date, 1, 4) = ? AND source = 'bundled'`,
+					[String(year)]
 				);
 				for (const d of days) {
-					insert.run(d.date, d.dayType, d.name?.trim() || null, ts);
+					await tx.execute(
+						`INSERT INTO calendar_days (date, day_type, name, source, updated_at)
+						 VALUES (?, ?, ?, 'bundled', ?)
+						 ON CONFLICT DO NOTHING`,
+						[d.date, d.dayType, d.name?.trim() || null, ts]
+					);
 				}
 			} else {
-				db.prepare(`DELETE FROM calendar_days WHERE SUBSTR(date, 1, 4) = ?`).run(String(year));
-				const insert = db.prepare(
-					`INSERT INTO calendar_days (date, day_type, name, source, updated_at)
-					 VALUES (?, ?, ?, 'owner', ?)`
-				);
+				await tx.execute(`DELETE FROM calendar_days WHERE SUBSTR(date, 1, 4) = ?`, [String(year)]);
 				for (const d of days) {
-					insert.run(d.date, d.dayType, d.name?.trim() || null, ts);
+					await tx.execute(
+						`INSERT INTO calendar_days (date, day_type, name, source, updated_at)
+						 VALUES (?, ?, ?, 'owner', ?)`,
+						[d.date, d.dayType, d.name?.trim() || null, ts]
+					);
 				}
 			}
 		}
-	})();
+	});
 
 	return getCalendarState(db);
 }
 
-export function upsertCalendarDay(
-	db: Database.Database,
+export async function upsertCalendarDay(
+	db: DbClient,
 	input: CalendarDayInput,
 	now: Date = new Date()
-): CalendarStateResponse {
+): Promise<CalendarStateResponse> {
 	if (!isValidDate(input.date)) {
 		throw new AppError('VALIDATION', 'Invalid calendar date (expected YYYY-MM-DD)', {
 			fieldErrors: { date: 'Invalid calendar date' }
@@ -178,39 +176,47 @@ export function upsertCalendarDay(
 	const source: CalendarSource = input.source ?? 'owner';
 	const ts = now.toISOString();
 
-	db.transaction(() => {
-		db.prepare(
+	await db.transaction(async (tx) => {
+		await tx.execute(
 			`INSERT INTO calendar_years (year, source, note, updated_at)
 			 VALUES (?, ?, NULL, ?)
-			 ON CONFLICT(year) DO UPDATE SET updated_at = excluded.updated_at`
-		).run(year, source, ts);
+			 ON CONFLICT(year) DO UPDATE SET updated_at = excluded.updated_at`,
+			[year, source, ts]
+		);
 
-		db.prepare(
+		await tx.execute(
 			`INSERT INTO calendar_days (date, day_type, name, source, updated_at)
 			 VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT(date) DO UPDATE SET
 			   day_type = excluded.day_type,
 			   name = excluded.name,
 			   source = excluded.source,
-			   updated_at = excluded.updated_at`
-		).run(input.date, input.dayType, input.name?.trim() || null, source, ts);
-	})();
+			   updated_at = excluded.updated_at`,
+			[input.date, input.dayType, input.name?.trim() || null, source, ts]
+		);
+	});
 
 	return getCalendarState(db);
 }
 
-export function deleteCalendarDay(db: Database.Database, date: string): CalendarStateResponse {
+export async function deleteCalendarDay(
+	db: DbClient,
+	date: string
+): Promise<CalendarStateResponse> {
 	if (!isValidDate(date)) {
 		throw new AppError('VALIDATION', 'Invalid calendar date');
 	}
-	db.prepare('DELETE FROM calendar_days WHERE date = ?').run(date);
+	await db.execute('DELETE FROM calendar_days WHERE date = ?', [date]);
 	return getCalendarState(db);
 }
 
-export function deleteCalendarYear(db: Database.Database, year: number): CalendarStateResponse {
-	db.transaction(() => {
-		db.prepare('DELETE FROM calendar_days WHERE SUBSTR(date, 1, 4) = ?').run(String(year));
-		db.prepare('DELETE FROM calendar_years WHERE year = ?').run(year);
-	})();
+export async function deleteCalendarYear(
+	db: DbClient,
+	year: number
+): Promise<CalendarStateResponse> {
+	await db.transaction(async (tx) => {
+		await tx.execute('DELETE FROM calendar_days WHERE SUBSTR(date, 1, 4) = ?', [String(year)]);
+		await tx.execute('DELETE FROM calendar_years WHERE year = ?', [year]);
+	});
 	return getCalendarState(db);
 }

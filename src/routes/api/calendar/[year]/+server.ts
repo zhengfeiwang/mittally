@@ -24,17 +24,17 @@ export const PUT: RequestHandler = async ({ params, request }) => {
 		requireCsrfHeader(request);
 		const year = Number(params.year);
 		const body = yearSchema.parse(await parseJsonBody(request));
-		return json(upsertCalendarYear(getDb(), year, body));
+		return json(await upsertCalendarYear(await getDb(), year, body));
 	} catch (err) {
 		return handleApiError(err);
 	}
 };
 
-export const DELETE: RequestHandler = ({ params, request }) => {
+export const DELETE: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
 		const year = Number(params.year);
-		return json(deleteCalendarYear(getDb(), year));
+		return json(await deleteCalendarYear(await getDb(), year));
 	} catch (err) {
 		return handleApiError(err);
 	}

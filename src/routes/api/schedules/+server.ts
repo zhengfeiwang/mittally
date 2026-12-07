@@ -35,9 +35,9 @@ const scheduleSchema = z.object({
 	active: z.boolean().optional()
 });
 
-export const GET: RequestHandler = () => {
+export const GET: RequestHandler = async () => {
 	try {
-		return json({ schedules: listSchedules(getDb()) });
+		return json({ schedules: await listSchedules(await getDb()) });
 	} catch (err) {
 		return handleApiError(err);
 	}
@@ -47,7 +47,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = scheduleSchema.parse(await parseJsonBody(request));
-		const schedule = createSchedule(getDb(), body);
+		const schedule = await createSchedule(await getDb(), body);
 		return json({ schedule }, { status: 201 });
 	} catch (err) {
 		return handleApiError(err);

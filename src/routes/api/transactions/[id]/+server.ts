@@ -39,9 +39,9 @@ const updateTransactionSchema = z.object({
 	confirmReconciled: z.boolean().optional()
 });
 
-export const GET: RequestHandler = ({ params }) => {
+export const GET: RequestHandler = async ({ params }) => {
 	try {
-		const transaction = getTransaction(getDb(), params.id);
+		const transaction = await getTransaction(await getDb(), params.id);
 		if (!transaction) throw new AppError('NOT_FOUND', 'Transaction not found');
 		return json({ transaction });
 	} catch (err) {
@@ -54,18 +54,18 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		requireCsrfHeader(request);
 		const body = updateTransactionSchema.parse(await parseJsonBody(request));
 		const expectedVersion = requireIfVersion(request, body.version);
-		const transaction = updateTransaction(getDb(), params.id, body, expectedVersion);
+		const transaction = await updateTransaction(await getDb(), params.id, body, expectedVersion);
 		return json({ transaction });
 	} catch (err) {
 		return handleApiError(err);
 	}
 };
 
-export const DELETE: RequestHandler = ({ params, request, url }) => {
+export const DELETE: RequestHandler = async ({ params, request, url }) => {
 	try {
 		requireCsrfHeader(request);
 		const confirmReconciled = url.searchParams.get('confirmReconciled') === 'true';
-		deleteTransaction(getDb(), params.id, { confirmReconciled });
+		await deleteTransaction(await getDb(), params.id, { confirmReconciled });
 		return new Response(null, { status: 204 });
 	} catch (err) {
 		return handleApiError(err);

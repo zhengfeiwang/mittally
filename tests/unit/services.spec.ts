@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type Database from 'better-sqlite3';
+import type { DbClient } from '$lib/server/db/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '$lib/server/db/connection';
 import { createAccount, listAccounts, updateAccount } from '$lib/server/services/accounts';
@@ -16,21 +16,21 @@ import {
 const NOW = new Date('2026-09-20T04:00:00Z'); // 2026-09-20 12:00 Asia/Shanghai
 
 let dir: string;
-let db: Database.Database;
+let db: DbClient;
 
 beforeEach(() => {
 	dir = mkdtempSync(path.join(tmpdir(), 'mittally-svc-'));
 	db = openDatabase(path.join(dir, 'test.sqlite'));
 });
 
-afterEach(() => {
-	db.close();
+afterEach(async () => {
+	await db.close();
 	rmSync(dir, { recursive: true, force: true });
 });
 
 describe('accounts service', () => {
-	it('creates cash and credit accounts with opening balances and computes combined balance', () => {
-		const checking = createAccount(
+	it('creates cash and credit accounts with opening balances and computes combined balance', async () => {
+		const checking = await createAccount(
 			db,
 			{
 				name: 'Debit Card',
@@ -42,7 +42,7 @@ describe('accounts service', () => {
 			},
 			NOW
 		);
-		const visa = createAccount(
+		const visa = await createAccount(
 			db,
 			{
 				name: 'Visa',
@@ -53,7 +53,7 @@ describe('accounts service', () => {
 			},
 			NOW
 		);
-		const emptyWallet = createAccount(
+		const emptyWallet = await createAccount(
 			db,
 			{
 				name: 'Wallet',
@@ -68,42 +68,42 @@ describe('accounts service', () => {
 		expect(checking.clearedBalance).toBe(100_000);
 		expect(checking.openingDate).toBe('2026-09-01');
 		expect(checking.notes).toBe('Last 4: 8888');
-		const updatedNotes = updateAccount(db, checking.id, { notes: 'Updated note' }, NOW);
+		const updatedNotes = await updateAccount(db, checking.id, { notes: 'Updated note' }, NOW);
 		expect(updatedNotes.notes).toBe('Updated note');
 		expect(visa.balance).toBe(-25_050);
 		expect(emptyWallet.balance).toBe(0);
 		expect(emptyWallet.openingDate).toBeNull();
 
-		const listed = listAccounts(db);
+		const listed = await listAccounts(db);
 		expect(listed.accounts).toHaveLength(3);
 		expect(listed.combinedBalance).toBe(74_950);
 		expect(listed.includesArchived).toBe(true);
 	});
 
-	it('allows same bank name across different class/type, rejects duplicate within same class/type', () => {
-		createAccount(db, { name: 'CMB', class: 'cash', type: 'debit_card' }, NOW);
+	it('allows same bank name across different class/type, rejects duplicate within same class/type', async () => {
+		await createAccount(db, { name: 'CMB', class: 'cash', type: 'debit_card' }, NOW);
 
 		// Same name + same class + same type is rejected (case-insensitively)
-		expect(() =>
+		await expect(
 			createAccount(db, { name: ' cmb ', class: 'cash', type: 'debit_card' }, NOW)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 
 		// Same bank name under credit card or savings is allowed
-		expect(() =>
+		await expect(
 			createAccount(db, { name: 'CMB', class: 'credit', type: 'credit_card' }, NOW)
-		).not.toThrow();
-		expect(() =>
+		).resolves.toBeDefined();
+		await expect(
 			createAccount(db, { name: 'CMB', class: 'cash', type: 'savings' }, NOW)
-		).not.toThrow();
+		).resolves.toBeDefined();
 
 		// Invalid class/type combination still rejected
-		expect(() =>
+		await expect(
 			createAccount(db, { name: 'Bad', class: 'cash', type: 'credit_card' }, NOW)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 	});
 
-	it('rejects future opening dates and invalid amounts', () => {
-		expect(() =>
+	it('rejects future opening dates and invalid amounts', async () => {
+		await expect(
 			createAccount(
 				db,
 				{
@@ -115,9 +115,9 @@ describe('accounts service', () => {
 				},
 				NOW
 			)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 
-		expect(() =>
+		await expect(
 			createAccount(
 				db,
 				{
@@ -128,13 +128,13 @@ describe('accounts service', () => {
 				},
 				NOW
 			)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 	});
 });
 
 describe('transactions and tags services (M1 core workflow)', () => {
-	it('records purchase and refund with inline tags and computes exact money in/out/net', () => {
-		const checking = createAccount(
+	it('records purchase and refund with inline tags and computes exact money in/out/net', async () => {
+		const checking = await createAccount(
 			db,
 			{
 				name: 'Checking',
@@ -146,7 +146,7 @@ describe('transactions and tags services (M1 core workflow)', () => {
 			NOW
 		);
 
-		const purchase = createTransaction(
+		const purchase = await createTransaction(
 			db,
 			{
 				accountId: checking.id,
@@ -168,7 +168,7 @@ describe('transactions and tags services (M1 core workflow)', () => {
 		expect(tripTag.name).toBe('Trip2026');
 
 		// Refund of 20.00 with the same tag (referenced by case-variant name)
-		const refund = createTransaction(
+		const refund = await createTransaction(
 			db,
 			{
 				accountId: checking.id,
@@ -184,11 +184,11 @@ describe('transactions and tags services (M1 core workflow)', () => {
 		expect(refund.lines[0].tags[0].id).toBe(tripTag.id);
 
 		// Balance reflects opening (500) - 100 + 20 = 420.00
-		const { accounts } = listAccounts(db);
+		const { accounts } = await listAccounts(db);
 		expect(accounts[0].balance).toBe(42_000);
 
 		// Tag totals: moneyOut 100, moneyIn 20, signed net -80 (PRD §6.3)
-		const detail = getTagDetail(db, tripTag.id);
+		const detail = await getTagDetail(db, tripTag.id);
 		expect(detail.summary).toEqual({
 			count: 2,
 			transactionCount: 2,
@@ -199,7 +199,7 @@ describe('transactions and tags services (M1 core workflow)', () => {
 		expect(detail.transactions).toHaveLength(2);
 
 		// Tag list totals match detail totals
-		const tags = listTags(db);
+		const tags = await listTags(db);
 		expect(tags).toHaveLength(1);
 		expect(tags[0].summary).toEqual(detail.summary);
 
@@ -207,8 +207,8 @@ describe('transactions and tags services (M1 core workflow)', () => {
 		expect(tags.some((t) => t.name.toLowerCase().includes('notatag'))).toBe(false);
 	});
 
-	it('rejects entries before opening date, future dates, zero/invalid amounts, and # in tag names', () => {
-		const checking = createAccount(
+	it('rejects entries before opening date, future dates, zero/invalid amounts, and # in tag names', async () => {
+		const checking = await createAccount(
 			db,
 			{
 				name: 'Checking',
@@ -221,7 +221,7 @@ describe('transactions and tags services (M1 core workflow)', () => {
 		);
 
 		// Before opening date
-		expect(() =>
+		await expect(
 			createTransaction(
 				db,
 				{
@@ -232,10 +232,10 @@ describe('transactions and tags services (M1 core workflow)', () => {
 				},
 				NOW
 			)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 
 		// Future date
-		expect(() =>
+		await expect(
 			createTransaction(
 				db,
 				{
@@ -246,10 +246,10 @@ describe('transactions and tags services (M1 core workflow)', () => {
 				},
 				NOW
 			)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 
 		// Zero amount
-		expect(() =>
+		await expect(
 			createTransaction(
 				db,
 				{
@@ -260,10 +260,10 @@ describe('transactions and tags services (M1 core workflow)', () => {
 				},
 				NOW
 			)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 
 		// # in tag name fails atomically — no transaction persisted (STO-02)
-		expect(() =>
+		await expect(
 			createTransaction(
 				db,
 				{
@@ -275,16 +275,16 @@ describe('transactions and tags services (M1 core workflow)', () => {
 				},
 				NOW
 			)
-		).toThrow(AppError);
+		).rejects.toThrow(AppError);
 
-		const listed = listTransactions(db);
+		const listed = await listTransactions(db);
 		expect(listed.transactions).toHaveLength(1); // only opening balance
 		expect(listed.summary.count).toBe(0);
 	});
 
-	it('findOrCreateTag returns existing tag on case-insensitive match', () => {
-		const first = findOrCreateTag(db, 'Vacation', NOW);
-		const second = findOrCreateTag(db, '  vacation  ', NOW);
+	it('findOrCreateTag returns existing tag on case-insensitive match', async () => {
+		const first = await findOrCreateTag(db, 'Vacation', NOW);
+		const second = await findOrCreateTag(db, '  vacation  ', NOW);
 		expect(first.created).toBe(true);
 		expect(second.created).toBe(false);
 		expect(second.tag.id).toBe(first.tag.id);

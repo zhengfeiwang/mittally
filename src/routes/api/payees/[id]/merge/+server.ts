@@ -11,7 +11,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = mergeSchema.parse(await parseJsonBody(request));
-		return json(mergePayee(getDb(), params.id, body.targetId));
+		return json(await mergePayee(await getDb(), params.id, body.targetId));
 	} catch (err) {
 		return handleApiError(err);
 	}

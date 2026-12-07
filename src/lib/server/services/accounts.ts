@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
 import {
 	ACCOUNT_TYPES_BY_CLASS,
 	type AccountClass,
@@ -7,6 +6,7 @@ import {
 	type AccountsResponse,
 	type AccountType
 } from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { isFutureDate, isValidDate, todayShanghai } from '../domain/dates.ts';
 import { formatFen, parseFen } from '../domain/money.ts';
 import { validateEntityName } from '../domain/names.ts';
@@ -75,36 +75,33 @@ const SELECT_ACCOUNT_SUMMARIES = `
 	LEFT JOIN transactions t ON t.account_id = a.id
 `;
 
-export function listAccounts(db: Database.Database): AccountsResponse {
-	const rows = db
-		.prepare(
-			`${SELECT_ACCOUNT_SUMMARIES}
-			 GROUP BY a.id
-			 ORDER BY a.archived ASC, a.class ASC, a.name_normalized ASC`
-		)
-		.all() as AccountRow[];
+export async function listAccounts(db: DbClient): Promise<AccountsResponse> {
+	const rows = await db.query<AccountRow>(
+		`${SELECT_ACCOUNT_SUMMARIES}
+		 GROUP BY a.id
+		 ORDER BY a.archived ASC, a.class ASC, a.name_normalized ASC`
+	);
 
 	const accounts = rows.map(toSummary);
 	const combinedBalance = accounts.reduce((sum, account) => sum + account.balance, 0);
 	return { accounts, combinedBalance, includesArchived: true };
 }
 
-export function getAccount(db: Database.Database, id: string): AccountSummary | null {
-	const row = db
-		.prepare(
-			`${SELECT_ACCOUNT_SUMMARIES}
-			 WHERE a.id = ?
-			 GROUP BY a.id`
-		)
-		.get(id) as AccountRow | undefined;
+export async function getAccount(db: DbClient, id: string): Promise<AccountSummary | null> {
+	const row = await db.queryOne<AccountRow>(
+		`${SELECT_ACCOUNT_SUMMARIES}
+		 WHERE a.id = ?
+		 GROUP BY a.id`,
+		[id]
+	);
 	return row ? toSummary(row) : null;
 }
 
-export function createAccount(
-	db: Database.Database,
+export async function createAccount(
+	db: DbClient,
 	input: CreateAccountInput,
 	now: Date = new Date()
-): AccountSummary {
+): Promise<AccountSummary> {
 	const fieldErrors: Record<string, string> = {};
 
 	const nameResult = validateEntityName(input.name ?? '', 'Account name');
@@ -139,9 +136,10 @@ export function createAccount(
 		throw new AppError('VALIDATION', 'Invalid account input');
 	}
 
-	const existing = db
-		.prepare('SELECT id FROM accounts WHERE name_normalized = ? AND class = ? AND type = ?')
-		.get(nameResult.normalized, input.class, input.type);
+	const existing = await db.queryOne<{ id: string }>(
+		'SELECT id FROM accounts WHERE name_normalized = ? AND class = ? AND type = ?',
+		[nameResult.normalized, input.class, input.type]
+	);
 	if (existing) {
 		throw new AppError('CONFLICT', 'An account with this name and type already exists', {
 			fieldErrors: { name: 'An account with this name and type already exists' }
@@ -152,47 +150,50 @@ export function createAccount(
 	const timestamp = now.toISOString();
 	const notes = input.notes?.trim() ? input.notes.trim() : null;
 
-	db.transaction(() => {
-		db.prepare(
+	await db.transaction(async (tx) => {
+		await tx.execute(
 			`INSERT INTO accounts (id, name, name_normalized, class, type, notes, archived, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
-		).run(
-			accountId,
-			nameResult.display,
-			nameResult.normalized,
-			input.class,
-			input.type,
-			notes,
-			timestamp,
-			timestamp
+			 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+			[
+				accountId,
+				nameResult.display,
+				nameResult.normalized,
+				input.class,
+				input.type,
+				notes,
+				timestamp,
+				timestamp
+			]
 		);
 
 		if (parsedBalance.fen !== 0) {
 			const txnId = randomUUID();
 			const lineId = randomUUID();
-			db.prepare(
+			await tx.execute(
 				`INSERT INTO transactions
 				 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, 'opening_balance', NULL, NULL, 'reconciled', NULL, 1, ?, ?)`
-			).run(txnId, accountId, openingDate, parsedBalance.fen, timestamp, timestamp);
+				 VALUES (?, ?, ?, ?, 'opening_balance', NULL, NULL, 'reconciled', NULL, 1, ?, ?)`,
+				[txnId, accountId, openingDate, parsedBalance.fen, timestamp, timestamp]
+			);
 
-			db.prepare(
+			await tx.execute(
 				`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-				 VALUES (?, ?, 0, ?, NULL, NULL)`
-			).run(lineId, txnId, parsedBalance.fen);
+				 VALUES (?, ?, 0, ?, NULL, NULL)`,
+				[lineId, txnId, parsedBalance.fen]
+			);
 		}
-	})();
+	});
 
-	return getAccount(db, accountId)!;
+	return (await getAccount(db, accountId))!;
 }
 
-export function updateAccount(
-	db: Database.Database,
+export async function updateAccount(
+	db: DbClient,
 	id: string,
 	input: UpdateAccountInput,
 	now: Date = new Date()
-): AccountSummary {
-	const current = getAccount(db, id);
+): Promise<AccountSummary> {
+	const current = await getAccount(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Account not found');
 
 	let nextName = current.name;
@@ -205,11 +206,10 @@ export function updateAccount(
 				fieldErrors: { name: nameResult.error }
 			});
 		}
-		const conflict = db
-			.prepare(
-				'SELECT id FROM accounts WHERE name_normalized = ? AND class = ? AND type = ? AND id <> ?'
-			)
-			.get(nameResult.normalized, current.class, current.type, id);
+		const conflict = await db.queryOne<{ id: string }>(
+			'SELECT id FROM accounts WHERE name_normalized = ? AND class = ? AND type = ? AND id <> ?',
+			[nameResult.normalized, current.class, current.type, id]
+		);
 		if (conflict) {
 			throw new AppError('CONFLICT', 'Another account of the same type already uses this name', {
 				fieldErrors: { name: 'Another account of the same type already uses this name' }
@@ -222,35 +222,36 @@ export function updateAccount(
 	const nextNotes =
 		input.notes !== undefined ? (input.notes?.trim() ? input.notes.trim() : null) : current.notes;
 
-	db.prepare(
-		'UPDATE accounts SET name = ?, name_normalized = ?, notes = ?, updated_at = ? WHERE id = ?'
-	).run(nextName, nextNormalized, nextNotes, now.toISOString(), id);
+	await db.execute(
+		'UPDATE accounts SET name = ?, name_normalized = ?, notes = ?, updated_at = ? WHERE id = ?',
+		[nextName, nextNormalized, nextNotes, now.toISOString(), id]
+	);
 
-	return getAccount(db, id)!;
+	return (await getAccount(db, id))!;
 }
 
-export function renameAccount(
-	db: Database.Database,
+export async function renameAccount(
+	db: DbClient,
 	id: string,
 	rawName: string,
 	now: Date = new Date()
-): AccountSummary {
+): Promise<AccountSummary> {
 	return updateAccount(db, id, { name: rawName }, now);
 }
 
-export function archiveAccount(
-	db: Database.Database,
+export async function archiveAccount(
+	db: DbClient,
 	id: string,
 	now: Date = new Date()
-): { account: AccountSummary; warning?: string } {
-	const current = getAccount(db, id);
+): Promise<{ account: AccountSummary; warning?: string }> {
+	const current = await getAccount(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Account not found');
 
-	db.prepare('UPDATE accounts SET archived = 1, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE accounts SET archived = 1, updated_at = ? WHERE id = ?', [
 		now.toISOString(),
 		id
-	);
-	const updated = getAccount(db, id)!;
+	]);
+	const updated = (await getAccount(db, id))!;
 	const warning =
 		updated.balance !== 0
 			? `Archived with a nonzero balance (CNY ${formatFen(updated.balance)}). Archiving does not zero the balance.`
@@ -258,54 +259,52 @@ export function archiveAccount(
 	return { account: updated, warning };
 }
 
-export function restoreAccount(
-	db: Database.Database,
+export async function restoreAccount(
+	db: DbClient,
 	id: string,
 	now: Date = new Date()
-): AccountSummary {
-	const current = getAccount(db, id);
+): Promise<AccountSummary> {
+	const current = await getAccount(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Account not found');
 
-	db.prepare('UPDATE accounts SET archived = 0, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE accounts SET archived = 0, updated_at = ? WHERE id = ?', [
 		now.toISOString(),
 		id
-	);
-	return getAccount(db, id)!;
+	]);
+	return (await getAccount(db, id))!;
 }
 
-export function deleteAccount(db: Database.Database, id: string): void {
-	const current = getAccount(db, id);
+export async function deleteAccount(db: DbClient, id: string): Promise<void> {
+	const current = await getAccount(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Account not found');
 
-	const txnCount = (
-		db.prepare('SELECT COUNT(*) AS n FROM transactions WHERE account_id = ?').get(id) as {
-			n: number;
-		}
-	).n;
-	const schCount = (
-		db
-			.prepare('SELECT COUNT(*) AS n FROM schedules WHERE account_id = ? OR to_account_id = ?')
-			.get(id, id) as { n: number }
-	).n;
+	const txnCount = (await db.queryOne<{ n: number }>(
+		'SELECT COUNT(*) AS n FROM transactions WHERE account_id = ?',
+		[id]
+	))!.n;
+	const schCount = (await db.queryOne<{ n: number }>(
+		'SELECT COUNT(*) AS n FROM schedules WHERE account_id = ? OR to_account_id = ?',
+		[id, id]
+	))!.n;
 	if (txnCount > 0 || schCount > 0) {
 		throw new AppError(
 			'CONFLICT',
 			'Cannot delete an account with transaction entries or schedules; archive it instead.'
 		);
 	}
-	db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
+	await db.execute('DELETE FROM accounts WHERE id = ?', [id]);
 }
 
 /**
  * TXN-07: Edit or remove the single opening_balance entry for an account.
  */
-export function updateOpeningBalance(
-	db: Database.Database,
+export async function updateOpeningBalance(
+	db: DbClient,
 	id: string,
 	input: UpdateOpeningBalanceInput,
 	now: Date = new Date()
-): AccountSummary {
-	const current = getAccount(db, id);
+): Promise<AccountSummary> {
+	const current = await getAccount(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Account not found');
 	if (current.archived) {
 		throw new AppError('VALIDATION', 'Reopen this archived account before editing its entries');
@@ -329,11 +328,10 @@ export function updateOpeningBalance(
 	}
 
 	if (parsed.fen !== 0) {
-		const earliest = db
-			.prepare(
-				`SELECT MIN(date) AS min_date FROM transactions WHERE account_id = ? AND kind = 'ordinary'`
-			)
-			.get(id) as { min_date: string | null };
+		const earliest = (await db.queryOne<{ min_date: string | null }>(
+			`SELECT MIN(date) AS min_date FROM transactions WHERE account_id = ? AND kind = 'ordinary'`,
+			[id]
+		))!;
 		if (earliest.min_date && date > earliest.min_date) {
 			throw new AppError(
 				'VALIDATION',
@@ -348,42 +346,44 @@ export function updateOpeningBalance(
 	}
 
 	const timestamp = now.toISOString();
-	db.transaction(() => {
-		const existing = db
-			.prepare(
-				`SELECT id FROM transactions WHERE account_id = ? AND kind = 'opening_balance' LIMIT 1`
-			)
-			.get(id) as { id: string } | undefined;
+	await db.transaction(async (tx) => {
+		const existing = await tx.queryOne<{ id: string }>(
+			`SELECT id FROM transactions WHERE account_id = ? AND kind = 'opening_balance' LIMIT 1`,
+			[id]
+		);
 
 		if (parsed.fen === 0) {
 			if (existing) {
-				db.prepare('DELETE FROM transactions WHERE id = ?').run(existing.id);
+				await tx.execute('DELETE FROM transactions WHERE id = ?', [existing.id]);
 			}
 			return;
 		}
 
 		if (existing) {
-			db.prepare(
-				`UPDATE transactions SET date = ?, amount = ?, version = version + 1, updated_at = ? WHERE id = ?`
-			).run(date, parsed.fen, timestamp, existing.id);
-			db.prepare(`UPDATE transaction_lines SET amount = ? WHERE transaction_id = ?`).run(
+			await tx.execute(
+				`UPDATE transactions SET date = ?, amount = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+				[date, parsed.fen, timestamp, existing.id]
+			);
+			await tx.execute(`UPDATE transaction_lines SET amount = ? WHERE transaction_id = ?`, [
 				parsed.fen,
 				existing.id
-			);
+			]);
 		} else {
 			const txnId = randomUUID();
 			const lineId = randomUUID();
-			db.prepare(
+			await tx.execute(
 				`INSERT INTO transactions
 				 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, 'opening_balance', NULL, NULL, 'reconciled', NULL, 1, ?, ?)`
-			).run(txnId, id, date, parsed.fen, timestamp, timestamp);
-			db.prepare(
+				 VALUES (?, ?, ?, ?, 'opening_balance', NULL, NULL, 'reconciled', NULL, 1, ?, ?)`,
+				[txnId, id, date, parsed.fen, timestamp, timestamp]
+			);
+			await tx.execute(
 				`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
-				 VALUES (?, ?, 0, ?, NULL, NULL)`
-			).run(lineId, txnId, parsed.fen);
+				 VALUES (?, ?, 0, ?, NULL, NULL)`,
+				[lineId, txnId, parsed.fen]
+			);
 		}
-	})();
+	});
 
-	return getAccount(db, id)!;
+	return (await getAccount(db, id))!;
 }

@@ -15,7 +15,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
 		const body = reconcileSchema.parse(await parseJsonBody(request));
-		return json(reconcileAccount(getDb(), params.id, body), { status: 201 });
+		return json(await reconcileAccount(await getDb(), params.id, body), { status: 201 });
 	} catch (err) {
 		return handleApiError(err);
 	}

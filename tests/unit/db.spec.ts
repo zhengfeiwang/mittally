@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openDatabase } from '$lib/server/db/connection';
+import { openRawSqlite } from '$lib/server/db/connection';
 import { applyMigrations } from '$lib/server/db/migrate';
 
 let dir: string;
@@ -11,7 +11,7 @@ let db: Database.Database;
 
 beforeEach(() => {
 	dir = mkdtempSync(path.join(tmpdir(), 'mittally-test-'));
-	db = openDatabase(path.join(dir, 'test.sqlite'));
+	db = openRawSqlite(path.join(dir, 'test.sqlite'));
 });
 
 afterEach(() => {

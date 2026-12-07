@@ -50,9 +50,9 @@ const patchSchema = z.union([
 	})
 ]);
 
-export const GET: RequestHandler = ({ params }) => {
+export const GET: RequestHandler = async ({ params }) => {
 	try {
-		const schedule = getSchedule(getDb(), params.id);
+		const schedule = await getSchedule(await getDb(), params.id);
 		if (!schedule) throw new AppError('NOT_FOUND', 'Schedule not found');
 		return json({ schedule });
 	} catch (err) {
@@ -65,21 +65,21 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		requireCsrfHeader(request);
 		const body = patchSchema.parse(await parseJsonBody(request));
 		if (!('kind' in body)) {
-			const schedule = setScheduleActive(getDb(), params.id, body.active);
+			const schedule = await setScheduleActive(await getDb(), params.id, body.active);
 			return json({ schedule });
 		}
 		const expectedVersion = requireIfVersion(request, body.version);
-		const schedule = updateSchedule(getDb(), params.id, body, expectedVersion);
+		const schedule = await updateSchedule(await getDb(), params.id, body, expectedVersion);
 		return json({ schedule });
 	} catch (err) {
 		return handleApiError(err);
 	}
 };
 
-export const DELETE: RequestHandler = ({ params, request }) => {
+export const DELETE: RequestHandler = async ({ params, request }) => {
 	try {
 		requireCsrfHeader(request);
-		deleteSchedule(getDb(), params.id);
+		await deleteSchedule(await getDb(), params.id);
 		return new Response(null, { status: 204 });
 	} catch (err) {
 		return handleApiError(err);

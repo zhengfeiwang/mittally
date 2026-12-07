@@ -38,9 +38,9 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		requireCsrfHeader(request);
 		const raw = await request.text();
 		const body = raw.trim() ? approveSchema.parse(JSON.parse(raw)) : {};
-		const db = getDb();
-		const result = runIdempotent(db, getIdempotencyKey(request), 201, () =>
-			approveOccurrence(db, params.id, body ?? {})
+		const db = await getDb();
+		const result = await runIdempotent(db, getIdempotencyKey(request), 201, async (tx) =>
+			approveOccurrence(tx, params.id, body ?? {})
 		);
 		return json(result.body, { status: result.body.replayed ? 200 : result.status });
 	} catch (err) {

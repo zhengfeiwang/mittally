@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
 import type { PayeeSummary } from '../../types.ts';
+import type { DbClient } from '../db/client.ts';
 import { validateEntityName } from '../domain/names.ts';
 import { AppError } from './errors.ts';
 
@@ -39,36 +39,35 @@ function toSummary(row: PayeeRow): PayeeSummary {
 	};
 }
 
-export function listPayees(db: Database.Database, includeArchived = true): PayeeSummary[] {
+export async function listPayees(db: DbClient, includeArchived = true): Promise<PayeeSummary[]> {
 	const where = includeArchived ? '' : 'WHERE p.archived = 0';
-	const rows = db
-		.prepare(
-			`${SELECT_PAYEES}
-			 ${where}
-			 ORDER BY p.archived ASC, p.name_normalized ASC`
-		)
-		.all() as PayeeRow[];
+	const rows = await db.query<PayeeRow>(
+		`${SELECT_PAYEES}
+		 ${where}
+		 ORDER BY p.archived ASC, p.name_normalized ASC`
+	);
 	return rows.map(toSummary);
 }
 
-export function getPayee(db: Database.Database, id: string): PayeeSummary | null {
-	const row = db.prepare(`${SELECT_PAYEES} WHERE p.id = ?`).get(id) as PayeeRow | undefined;
+export async function getPayee(db: DbClient, id: string): Promise<PayeeSummary | null> {
+	const row = await db.queryOne<PayeeRow>(`${SELECT_PAYEES} WHERE p.id = ?`, [id]);
 	return row ? toSummary(row) : null;
 }
 
-export function findOrCreatePayee(
-	db: Database.Database,
+export async function findOrCreatePayee(
+	db: DbClient,
 	rawName: string,
 	now: Date = new Date()
-): { payee: PayeeSummary; created: boolean } {
+): Promise<{ payee: PayeeSummary; created: boolean }> {
 	const validated = validateEntityName(rawName ?? '', 'Payee name');
 	if (!validated.ok) {
 		throw new AppError('VALIDATION', validated.error, { fieldErrors: { name: validated.error } });
 	}
 
-	const existing = db
-		.prepare('SELECT id, name, archived FROM payees WHERE name_normalized = ?')
-		.get(validated.normalized) as { id: string; name: string; archived: number } | undefined;
+	const existing = await db.queryOne<{ id: string; name: string; archived: number }>(
+		'SELECT id, name, archived FROM payees WHERE name_normalized = ?',
+		[validated.normalized]
+	);
 
 	if (existing) {
 		if (existing.archived === 1) {
@@ -78,26 +77,27 @@ export function findOrCreatePayee(
 				{ fieldErrors: { payee: `Payee "${existing.name}" is archived` } }
 			);
 		}
-		return { payee: getPayee(db, existing.id)!, created: false };
+		return { payee: (await getPayee(db, existing.id))!, created: false };
 	}
 
 	const id = randomUUID();
 	const ts = now.toISOString();
-	db.prepare(
+	await db.execute(
 		`INSERT INTO payees (id, name, name_normalized, last_category_id, archived, created_at, updated_at)
-		 VALUES (?, ?, ?, NULL, 0, ?, ?)`
-	).run(id, validated.display, validated.normalized, ts, ts);
+		 VALUES (?, ?, ?, NULL, 0, ?, ?)`,
+		[id, validated.display, validated.normalized, ts, ts]
+	);
 
-	return { payee: getPayee(db, id)!, created: true };
+	return { payee: (await getPayee(db, id))!, created: true };
 }
 
-export function renamePayee(
-	db: Database.Database,
+export async function renamePayee(
+	db: DbClient,
 	id: string,
 	rawName: string,
 	now: Date = new Date()
-): PayeeSummary {
-	const current = getPayee(db, id);
+): Promise<PayeeSummary> {
+	const current = await getPayee(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Payee not found');
 
 	const validated = validateEntityName(rawName ?? '', 'Payee name');
@@ -105,102 +105,105 @@ export function renamePayee(
 		throw new AppError('VALIDATION', validated.error, { fieldErrors: { name: validated.error } });
 	}
 
-	const conflict = db
-		.prepare('SELECT id FROM payees WHERE name_normalized = ? AND id <> ?')
-		.get(validated.normalized, id);
+	const conflict = await db.queryOne<{ id: string }>(
+		'SELECT id FROM payees WHERE name_normalized = ? AND id <> ?',
+		[validated.normalized, id]
+	);
 	if (conflict) {
 		throw new AppError('CONFLICT', 'Another payee already uses this name (use Merge instead)', {
 			fieldErrors: { name: 'Another payee already uses this name' }
 		});
 	}
 
-	db.prepare('UPDATE payees SET name = ?, name_normalized = ?, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE payees SET name = ?, name_normalized = ?, updated_at = ? WHERE id = ?', [
 		validated.display,
 		validated.normalized,
 		now.toISOString(),
 		id
-	);
+	]);
 
-	return getPayee(db, id)!;
+	return (await getPayee(db, id))!;
 }
 
 /**
  * PAY-04: Merge payee sourceId into targetId atomically.
  * Reassigns all transactions and schedules from source to target, then deletes source.
  */
-export function mergePayee(
-	db: Database.Database,
+export async function mergePayee(
+	db: DbClient,
 	sourceId: string,
 	targetId: string,
 	now: Date = new Date()
-): { target: PayeeSummary; reassignedCount: number } {
+): Promise<{ target: PayeeSummary; reassignedCount: number }> {
 	if (sourceId === targetId) {
 		throw new AppError('VALIDATION', 'Cannot merge a payee into itself', {
 			fieldErrors: { targetId: 'Choose a different target payee' }
 		});
 	}
 
-	const source = getPayee(db, sourceId);
+	const source = await getPayee(db, sourceId);
 	if (!source) throw new AppError('NOT_FOUND', 'Source payee not found');
-	const target = getPayee(db, targetId);
+	const target = await getPayee(db, targetId);
 	if (!target) throw new AppError('NOT_FOUND', 'Target payee not found');
 
 	let reassignedCount = 0;
 	const ts = now.toISOString();
 
-	db.transaction(() => {
-		const txnRes = db
-			.prepare('UPDATE transactions SET payee_id = ?, updated_at = ? WHERE payee_id = ?')
-			.run(targetId, ts, sourceId);
-		const schRes = db
-			.prepare('UPDATE schedules SET payee_id = ?, updated_at = ? WHERE payee_id = ?')
-			.run(targetId, ts, sourceId);
-		reassignedCount = txnRes.changes + schRes.changes;
+	await db.transaction(async (tx) => {
+		const txnRes = await tx.execute(
+			'UPDATE transactions SET payee_id = ?, updated_at = ? WHERE payee_id = ?',
+			[targetId, ts, sourceId]
+		);
+		const schRes = await tx.execute(
+			'UPDATE schedules SET payee_id = ?, updated_at = ? WHERE payee_id = ?',
+			[targetId, ts, sourceId]
+		);
+		reassignedCount = txnRes.rowCount + schRes.rowCount;
 
 		if (!target.lastCategoryId && source.lastCategoryId) {
-			db.prepare('UPDATE payees SET last_category_id = ?, updated_at = ? WHERE id = ?').run(
+			await tx.execute('UPDATE payees SET last_category_id = ?, updated_at = ? WHERE id = ?', [
 				source.lastCategoryId,
 				ts,
 				targetId
-			);
+			]);
 		}
 
-		db.prepare('DELETE FROM payees WHERE id = ?').run(sourceId);
-	})();
+		await tx.execute('DELETE FROM payees WHERE id = ?', [sourceId]);
+	});
 
-	return { target: getPayee(db, targetId)!, reassignedCount };
+	return { target: (await getPayee(db, targetId))!, reassignedCount };
 }
 
-export function archivePayee(
-	db: Database.Database,
+export async function archivePayee(
+	db: DbClient,
 	id: string,
 	now: Date = new Date()
-): PayeeSummary {
-	const current = getPayee(db, id);
+): Promise<PayeeSummary> {
+	const current = await getPayee(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Payee not found');
-	db.prepare('UPDATE payees SET archived = 1, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE payees SET archived = 1, updated_at = ? WHERE id = ?', [
 		now.toISOString(),
 		id
-	);
-	return getPayee(db, id)!;
+	]);
+	return (await getPayee(db, id))!;
 }
 
-export function restorePayee(
-	db: Database.Database,
+export async function restorePayee(
+	db: DbClient,
 	id: string,
 	now: Date = new Date()
-): PayeeSummary {
-	const current = getPayee(db, id);
+): Promise<PayeeSummary> {
+	const current = await getPayee(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Payee not found');
-	db.prepare('UPDATE payees SET archived = 0, updated_at = ? WHERE id = ?').run(
+	await db.execute('UPDATE payees SET archived = 0, updated_at = ? WHERE id = ?', [
 		now.toISOString(),
 		id
-	);
-	return getPayee(db, id)!;
+	]);
+	return (await getPayee(db, id))!;
 }
 
-export function deletePayee(db: Database.Database, id: string): void {
-	const current = getPayee(db, id);
+export async function deletePayee(db: DbClient, id: string): Promise<void> {
+	const current = await getPayee(db, id);
 	if (!current) throw new AppError('NOT_FOUND', 'Payee not found');
 	if (current.usageCount > 0) {
 		throw new AppError(
@@ -208,5 +211,5 @@ export function deletePayee(db: Database.Database, id: string): void {
 			'Cannot delete a payee that is used by transactions or schedules; archive or merge it instead.'
 		);
 	}
-	db.prepare('DELETE FROM payees WHERE id = ?').run(id);
+	await db.execute('DELETE FROM payees WHERE id = ?', [id]);
 }
