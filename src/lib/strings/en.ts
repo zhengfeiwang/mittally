@@ -113,7 +113,11 @@ export const en = {
 		adjustedNotice: (diff: string) => `Account updated and balance adjusted by ${diff}.`,
 		empty: 'No accounts yet. Create your first account to start recording transactions.',
 		noGroupAccounts: 'No accounts in this group yet.',
-		createdNotice: 'Account created.'
+		createdNotice: 'Account created.',
+		backToAccounts: 'All accounts',
+		viewTransactions: 'Transactions',
+		recordInAccount: 'Record transaction',
+		noAccountTransactions: 'No transactions in this account yet.'
 	},
 	register: {
 		title: 'Register',

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import {
 		fenToDecimalString,
@@ -606,7 +607,12 @@
 											</div>
 										{:else}
 											<div>
-												{acc.name}
+												<a
+													href={resolve('/accounts/[id]', { id: acc.id })}
+													style="font-weight: 600; color: var(--text);"
+												>
+													{acc.name}
+												</a>
 												{#if acc.archived}
 													<span class="badge">{s.common.archived}</span>
 												{/if}

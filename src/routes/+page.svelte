@@ -103,7 +103,11 @@
 
 	$effect(() => {
 		if (!date && data.today) date = data.today;
-		if (!accountId && activeAccounts.length > 0) accountId = activeAccounts[0].id;
+		if (data.filters.accountId && activeAccounts.some((a) => a.id === data.filters.accountId)) {
+			accountId = data.filters.accountId;
+		} else if (!accountId && activeAccounts.length > 0) {
+			accountId = activeAccounts[0].id;
+		}
 		if (!fromAccountId && activeAccounts.length > 0) fromAccountId = activeAccounts[0].id;
 		if (!toAccountId && activeAccounts.length > 1) toAccountId = activeAccounts[1].id;
 	});
@@ -1617,13 +1621,26 @@
 								</button>
 							</td>
 							<td class="num">{txn.date}</td>
-							<td>{txn.accountName}</td>
+							<td>
+								<div>
+									<a
+										href={resolve('/accounts/[id]', { id: txn.accountId })}
+										style="color: var(--text); font-weight: 500;"
+									>
+										{txn.accountName}
+									</a>
+								</div>
+								<div class="muted" style="font-size: 0.76rem;">
+									{s.accountTypes[txn.accountType]}
+								</div>
+							</td>
 							<td>
 								<div>
 									{#if txn.kind === 'transfer' && txn.counterpartAccountName}
-										{txn.amount < 0
-											? `Transfer → ${txn.counterpartAccountName}`
-											: `Transfer ← ${txn.counterpartAccountName}`}
+										{@const cpLabel = txn.counterpartAccountType
+											? `${txn.counterpartAccountName} (${s.accountTypes[txn.counterpartAccountType]})`
+											: txn.counterpartAccountName}
+										{txn.amount < 0 ? `Transfer → ${cpLabel}` : `Transfer ← ${cpLabel}`}
 										<span class="badge">{s.transactionKinds.transfer}</span>
 									{:else}
 										{txn.payeeName ?? s.transactionKinds[txn.kind]}

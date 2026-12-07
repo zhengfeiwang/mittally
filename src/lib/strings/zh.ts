@@ -113,7 +113,11 @@ export const zh: Strings = {
 		adjustedNotice: (diff: string) => `账户已更新，并生成了 ${diff} 的余额调整。`,
 		empty: '还没有账户，请先创建一个账户再开始记账。',
 		noGroupAccounts: '该类别下暂无账户。',
-		createdNotice: '账户已创建。'
+		createdNotice: '账户已创建。',
+		backToAccounts: '返回全部账户',
+		viewTransactions: '查看明细',
+		recordInAccount: '在此账户记一笔',
+		noAccountTransactions: '该账户下暂无交易记录。'
 	},
 	register: {
 		title: '记账',

@@ -127,7 +127,19 @@
 					{#each data.transactions as txn (txn.id)}
 						<tr>
 							<td class="num">{txn.date}</td>
-							<td>{txn.accountName}</td>
+							<td>
+								<div>
+									<a
+										href={resolve('/accounts/[id]', { id: txn.accountId })}
+										style="color: var(--text); font-weight: 500;"
+									>
+										{txn.accountName}
+									</a>
+								</div>
+								<div class="muted" style="font-size: 0.76rem;">
+									{s.accountTypes[txn.accountType]}
+								</div>
+							</td>
 							<td>
 								<div>
 									{txn.payeeName ?? s.transactionKinds[txn.kind]}

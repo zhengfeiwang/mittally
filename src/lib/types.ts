@@ -83,6 +83,7 @@ export interface TransactionView {
 	accountId: string;
 	accountName: string;
 	accountClass: AccountClass;
+	accountType: AccountType;
 	date: string;
 	amount: number;
 	kind: TransactionKind;
@@ -93,6 +94,7 @@ export interface TransactionView {
 	transferId: string | null;
 	counterpartAccountId: string | null;
 	counterpartAccountName: string | null;
+	counterpartAccountType: AccountType | null;
 	version: number;
 	lines: TransactionLineView[];
 }

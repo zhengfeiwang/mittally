@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
 	AccountClass,
+	AccountType,
 	ActivitySummary,
 	ClearedState,
 	MoneyDirection,
@@ -77,6 +78,7 @@ interface TransactionHeaderRow {
 	account_id: string;
 	account_name: string;
 	account_class: AccountClass;
+	account_type: AccountType;
 	date: string;
 	amount: number;
 	kind: TransactionKind;
@@ -111,6 +113,7 @@ const SELECT_TRANSACTION_HEADERS = `
 		t.account_id,
 		a.name AS account_name,
 		a.class AS account_class,
+		a.type AS account_type,
 		t.date,
 		t.amount,
 		t.kind,
@@ -191,7 +194,10 @@ async function hydrateTransactions(
 	const transferIds = Array.from(
 		new Set(headers.map((h) => h.transfer_id).filter((id): id is string => id !== null))
 	);
-	const counterpartByTxnId = new Map<string, { accountId: string; accountName: string }>();
+	const counterpartByTxnId = new Map<
+		string,
+		{ accountId: string; accountName: string; accountType: AccountType }
+	>();
 	if (transferIds.length > 0) {
 		const trfPh = transferIds.map(() => '?').join(', ');
 		const sides = await db.query<{
@@ -199,8 +205,9 @@ async function hydrateTransactions(
 			transfer_id: string;
 			account_id: string;
 			account_name: string;
+			account_type: AccountType;
 		}>(
-			`SELECT t.id, t.transfer_id, t.account_id, a.name AS account_name
+			`SELECT t.id, t.transfer_id, t.account_id, a.name AS account_name, a.type AS account_type
 			 FROM transactions t
 			 JOIN accounts a ON a.id = t.account_id
 			 WHERE t.transfer_id IN (${trfPh})`,
@@ -212,7 +219,8 @@ async function hydrateTransactions(
 			if (other) {
 				counterpartByTxnId.set(h.id, {
 					accountId: other.account_id,
-					accountName: other.account_name
+					accountName: other.account_name,
+					accountType: other.account_type
 				});
 			}
 		}
@@ -225,6 +233,7 @@ async function hydrateTransactions(
 			accountId: h.account_id,
 			accountName: h.account_name,
 			accountClass: h.account_class,
+			accountType: h.account_type,
 			date: h.date,
 			amount: h.amount,
 			kind: h.kind,
@@ -235,6 +244,7 @@ async function hydrateTransactions(
 			transferId: h.transfer_id,
 			counterpartAccountId: cp?.accountId ?? null,
 			counterpartAccountName: cp?.accountName ?? null,
+			counterpartAccountType: cp?.accountType ?? null,
 			version: h.version,
 			lines: linesByTxn.get(h.id) ?? []
 		};

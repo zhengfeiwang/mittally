@@ -1,0 +1,380 @@
+<script lang="ts">
+	import { goto, invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { ApiClientError, apiRequest } from '$lib/api';
+	import { formatAccountBalance, formatCny, formatSignedCny } from '$lib/format';
+	import { getStrings } from '$lib/strings';
+	import type { ClearedState, TagRef, TransactionsResponse, TransactionView } from '$lib/types';
+	import type { PageData } from './$types';
+
+	let { data }: { data: PageData } = $props();
+	let s = $derived(getStrings(data.locale));
+
+	let fDateFrom = $state('');
+	let fDateTo = $state('');
+	let fCleared = $state('');
+	let fQuery = $state('');
+
+	let loadedMore = $state<TransactionView[]>([]);
+	let currentNextCursor = $state<string | null>(null);
+	let currentHasMore = $state(false);
+	let loadingMore = $state(false);
+	let expandedTxnIds = $state<string[]>([]);
+	let errorMsg = $state<string | null>(null);
+
+	let displayedTransactions = $derived([...data.transactions, ...loadedMore]);
+
+	$effect(() => {
+		fDateFrom = data.filters.dateFrom;
+		fDateTo = data.filters.dateTo;
+		fCleared = data.filters.cleared;
+		fQuery = data.filters.q;
+		loadedMore = [];
+		currentNextCursor = data.nextCursor;
+		currentHasMore = data.hasMore;
+	});
+
+	function uniqueTags(txn: TransactionView): TagRef[] {
+		const seen: string[] = [];
+		const out: TagRef[] = [];
+		for (const line of txn.lines) {
+			for (const tg of line.tags) {
+				if (!seen.includes(tg.id)) {
+					seen.push(tg.id);
+					out.push(tg);
+				}
+			}
+		}
+		return out;
+	}
+
+	function toggleExpand(id: string): void {
+		if (expandedTxnIds.includes(id)) {
+			expandedTxnIds = expandedTxnIds.filter((x) => x !== id);
+		} else {
+			expandedTxnIds = [...expandedTxnIds, id];
+		}
+	}
+
+	async function applyFilters(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		const pairs: [string, string][] = [];
+		if (fDateFrom) pairs.push(['dateFrom', fDateFrom]);
+		if (fDateTo) pairs.push(['dateTo', fDateTo]);
+		if (fCleared) pairs.push(['cleared', fCleared]);
+		if (fQuery.trim()) pairs.push(['q', fQuery.trim()]);
+		const qs = pairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+		const base = resolve('/accounts/[id]', { id: data.account.id });
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		await goto(qs ? `${base}?${qs}` : base);
+	}
+
+	async function resetFilters(): Promise<void> {
+		await goto(resolve('/accounts/[id]', { id: data.account.id }));
+	}
+
+	async function loadMore(): Promise<void> {
+		if (!currentNextCursor || loadingMore) return;
+		loadingMore = true;
+		errorMsg = null;
+		try {
+			const pairs: [string, string][] = [
+				['accountId', data.account.id],
+				['limit', '50'],
+				['cursor', currentNextCursor]
+			];
+			if (data.filters.dateFrom) pairs.push(['dateFrom', data.filters.dateFrom]);
+			if (data.filters.dateTo) pairs.push(['dateTo', data.filters.dateTo]);
+			if (data.filters.cleared) pairs.push(['cleared', data.filters.cleared]);
+			if (data.filters.q) pairs.push(['q', data.filters.q]);
+			const qs = pairs
+				.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+				.join('&');
+			const res = await apiRequest<TransactionsResponse>(`/api/transactions?${qs}`);
+			loadedMore = [...loadedMore, ...res.transactions];
+			currentNextCursor = res.nextCursor;
+			currentHasMore = res.hasMore;
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		} finally {
+			loadingMore = false;
+		}
+	}
+
+	async function toggleCleared(txn: TransactionView): Promise<void> {
+		if (txn.kind === 'opening_balance') return;
+		const next: ClearedState = txn.cleared === 'uncleared' ? 'cleared' : 'uncleared';
+		if (
+			txn.cleared === 'reconciled' &&
+			!confirm('Revert this reconciled entry back to Uncleared?')
+		) {
+			return;
+		}
+		errorMsg = null;
+		try {
+			await apiRequest(`/api/transactions/${txn.id}/cleared`, {
+				method: 'PATCH',
+				body: { cleared: next }
+			});
+			await invalidateAll();
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		}
+	}
+
+	let recordHref = $derived(`${resolve('/')}?accountId=${encodeURIComponent(data.account.id)}`);
+</script>
+
+<div class="page-header">
+	<div>
+		<p class="muted" style="margin: 0 0 0.25rem;">
+			<a href={resolve('/accounts')}>← {s.accounts.backToAccounts}</a>
+		</p>
+		<div style="display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
+			<h1>{data.account.name}</h1>
+			<span class="badge">{s.accountTypes[data.account.type]}</span>
+			{#if data.account.archived}
+				<span class="badge">{s.common.archived}</span>
+			{/if}
+		</div>
+		{#if data.account.notes}
+			<p class="muted" style="margin: 0.25rem 0 0;">{data.account.notes}</p>
+		{/if}
+	</div>
+	{#if !data.account.archived}
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+		<a class="btn btn-primary" href={recordHref}>+ {s.accounts.recordInAccount}</a>
+	{/if}
+</div>
+
+{#if errorMsg}
+	<div class="alert alert-error" role="alert">{errorMsg}</div>
+{/if}
+
+<section class="card" aria-labelledby="account-overview-heading">
+	<h2 id="account-overview-heading">{s.accounts.title}</h2>
+	<div class="summary-grid">
+		<div class="stat">
+			<div class="stat-label">{s.common.balance}</div>
+			<div class={`stat-value num ${data.account.balance < 0 ? 'negative' : ''}`}>
+				{formatAccountBalance(data.account.balance, data.account.class, s.common.owedPrefix)}
+			</div>
+		</div>
+		<div class="stat">
+			<div class="stat-label">{s.reconcile.clearedBalance}</div>
+			<div class="stat-value num">
+				{formatAccountBalance(data.account.clearedBalance, data.account.class, s.common.owedPrefix)}
+			</div>
+		</div>
+		<div class="stat">
+			<div class="stat-label">{s.common.moneyIn}</div>
+			<div class="stat-value num positive">{formatCny(data.summary.moneyIn)}</div>
+		</div>
+		<div class="stat">
+			<div class="stat-label">{s.common.moneyOut}</div>
+			<div class="stat-value num negative">{formatCny(data.summary.moneyOut)}</div>
+		</div>
+		<div class="stat">
+			<div class="stat-label">{s.common.signedNet}</div>
+			<div
+				class={`stat-value num ${data.summary.net > 0 ? 'positive' : data.summary.net < 0 ? 'negative' : ''}`}
+			>
+				{formatSignedCny(data.summary.net)}
+			</div>
+		</div>
+	</div>
+	<p class="muted" style="margin: 0.65rem 0 0;">{s.register.activityExclusionNote}</p>
+</section>
+
+<section class="card" aria-labelledby="account-filters-heading">
+	<h2 id="account-filters-heading">{s.register.filtersHeading}</h2>
+	<form onsubmit={applyFilters}>
+		<div class="form-grid">
+			<div class="field">
+				<label for="af-from">{s.common.fromDate}</label>
+				<input id="af-from" type="date" bind:value={fDateFrom} />
+			</div>
+			<div class="field">
+				<label for="af-to">{s.common.toDate}</label>
+				<input id="af-to" type="date" bind:value={fDateTo} />
+			</div>
+			<div class="field">
+				<label for="af-clr">{s.register.clearedColTitle}</label>
+				<select id="af-clr" bind:value={fCleared}>
+					<option value="">{s.common.allDirections}</option>
+					<option value="uncleared">{s.reconcile.clearedStates.uncleared} (U)</option>
+					<option value="cleared">{s.reconcile.clearedStates.cleared} (C)</option>
+					<option value="reconciled">{s.reconcile.clearedStates.reconciled} (R)</option>
+				</select>
+			</div>
+			<div class="field">
+				<label for="af-q">{s.common.search}</label>
+				<input id="af-q" type="text" placeholder={s.common.searchPlaceholder} bind:value={fQuery} />
+			</div>
+		</div>
+		<div class="actions">
+			<button type="submit" class="btn btn-primary btn-sm">{s.common.apply}</button>
+			<button type="button" class="btn btn-sm" onclick={resetFilters}>
+				{s.common.reset}
+			</button>
+		</div>
+	</form>
+</section>
+
+<section class="card" aria-labelledby="account-txns-heading">
+	<div class="page-header" style="margin-bottom: 0.75rem;">
+		<h2 id="account-txns-heading" style="margin: 0;">
+			{s.common.transactions} ({data.totalCount})
+		</h2>
+	</div>
+
+	{#if displayedTransactions.length === 0}
+		<p class="muted">{s.accounts.noAccountTransactions}</p>
+	{:else}
+		<p
+			class="muted"
+			style="margin: 0 0 0.7rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; font-size: 0.82rem;"
+		>
+			<span style="display: inline-flex; align-items: center; gap: 0.35rem;"
+				><span class="status-pill status-u">U</span> {s.reconcile.clearedStates.uncleared}</span
+			>
+			<span style="display: inline-flex; align-items: center; gap: 0.35rem;"
+				><span class="status-pill status-c">C</span> {s.reconcile.clearedStates.cleared}</span
+			>
+			<span style="display: inline-flex; align-items: center; gap: 0.35rem;"
+				><span class="status-pill status-r">R</span> {s.reconcile.clearedStates.reconciled}</span
+			>
+		</p>
+		<div class="table-wrap">
+			<table>
+				<thead>
+					<tr>
+						<th style="width: 1%; white-space: nowrap;" title={s.register.clearedColTitle}
+							><span class="muted">{s.register.clearedCol}</span></th
+						>
+						<th>{s.common.date}</th>
+						<th>{s.common.payee}</th>
+						<th>{s.common.category}</th>
+						<th>{s.common.tags}</th>
+						<th class="num">{s.common.amount}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each displayedTransactions as txn (txn.id)}
+						{@const tags = uniqueTags(txn)}
+						{@const isMultiLine = txn.lines.length > 1}
+						{@const isExpanded = expandedTxnIds.includes(txn.id)}
+						<tr>
+							<td>
+								<button
+									type="button"
+									class={`status-pill ${txn.cleared === 'reconciled' ? 'status-r' : txn.cleared === 'cleared' ? 'status-c' : 'status-u'}`}
+									style={`cursor: ${txn.kind === 'opening_balance' ? 'default' : 'pointer'};`}
+									title={s.reconcile.clearedStates[txn.cleared]}
+									aria-label={`${s.reconcile.clearedStates[txn.cleared]} — toggle cleared`}
+									disabled={txn.kind === 'opening_balance'}
+									onclick={() => toggleCleared(txn)}
+								>
+									{txn.cleared === 'reconciled' ? 'R' : txn.cleared === 'cleared' ? 'C' : 'U'}
+								</button>
+							</td>
+							<td class="num">{txn.date}</td>
+							<td>
+								<div>
+									{#if txn.kind === 'transfer' && txn.counterpartAccountName}
+										{@const cpLabel = txn.counterpartAccountType
+											? `${txn.counterpartAccountName} (${s.accountTypes[txn.counterpartAccountType]})`
+											: txn.counterpartAccountName}
+										{txn.amount < 0 ? `Transfer → ${cpLabel}` : `Transfer ← ${cpLabel}`}
+										<span class="badge">{s.transactionKinds.transfer}</span>
+									{:else}
+										{txn.payeeName ?? s.transactionKinds[txn.kind]}
+										{#if txn.kind !== 'ordinary'}
+											<span class="badge">{s.transactionKinds[txn.kind]}</span>
+										{/if}
+									{/if}
+									{#if isMultiLine}
+										<button
+											type="button"
+											class="badge"
+											style="cursor: pointer;"
+											onclick={() => toggleExpand(txn.id)}
+										>
+											{s.register.splitBadge(txn.lines.length)}
+											{isExpanded ? '▾' : '▸'}
+										</button>
+									{/if}
+								</div>
+								{#if txn.notes}
+									<div class="muted">{txn.notes}</div>
+								{/if}
+							</td>
+							<td>
+								{#if isMultiLine}
+									<span class="muted">{s.register.splitBadge(txn.lines.length)}</span>
+								{:else}
+									{txn.lines[0]?.categoryName ?? s.common.none}
+								{/if}
+							</td>
+							<td>
+								{#if tags.length > 0}
+									<div class="tag-row">
+										{#each tags as tag (tag.id)}
+											<a
+												class={`tag-pill ${tag.archived ? 'tag-pill-muted' : ''}`}
+												href={resolve('/tags/[id]', { id: tag.id })}
+											>
+												{tag.name}
+											</a>
+										{/each}
+									</div>
+								{:else}
+									<span class="muted">{s.common.none}</span>
+								{/if}
+							</td>
+							<td class={`num ${txn.amount > 0 ? 'positive' : txn.amount < 0 ? 'negative' : ''}`}>
+								{formatSignedCny(txn.amount)}
+							</td>
+						</tr>
+
+						{#if isMultiLine && isExpanded}
+							{#each txn.lines as line (line.id)}
+								<tr style="background: var(--surface-muted);">
+									<td></td>
+									<td></td>
+									<td class="muted">↳ {line.memo ?? `Line ${line.position + 1}`}</td>
+									<td>{line.categoryName ?? s.common.uncategorized}</td>
+									<td>
+										{#if line.tags.length > 0}
+											<div class="tag-row">
+												{#each line.tags as tag (tag.id)}
+													<a class="tag-pill" href={resolve('/tags/[id]', { id: tag.id })}>
+														{tag.name}
+													</a>
+												{/each}
+											</div>
+										{:else}
+											<span class="muted">{s.common.none}</span>
+										{/if}
+									</td>
+									<td class={`num ${line.amount > 0 ? 'positive' : 'negative'}`}>
+										{formatSignedCny(line.amount)}
+									</td>
+								</tr>
+							{/each}
+						{/if}
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		{#if currentHasMore}
+			<div class="actions" style="justify-content: center;">
+				<button type="button" class="btn" disabled={loadingMore} onclick={loadMore}>
+					{loadingMore
+						? s.common.saving
+						: s.register.loadMore(displayedTransactions.length, data.totalCount)}
+				</button>
+			</div>
+		{/if}
+	{/if}
+</section>
