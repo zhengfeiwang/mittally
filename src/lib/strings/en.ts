@@ -324,7 +324,29 @@ export const en = {
 		restoreConfirmLabel: 'Type RESTORE to confirm',
 		restoreConfirmWord: 'RESTORE',
 		restoreButton: 'Validate & restore backup',
-		restoredNotice: 'Backup restored successfully.'
+		restoredNotice: 'Backup restored successfully.',
+		securityTitle: 'Security & Password',
+		securitySetDescription:
+			'Set an owner password to require sign-in before accessing your ledger.',
+		securityChangeDescription:
+			'Change your owner password. All other active sessions will be signed out.',
+		currentPasswordLabel: 'Current password',
+		newPasswordLabel: 'New password (min 8 characters)',
+		confirmPasswordLabel: 'Confirm new password',
+		setPasswordButton: 'Enable password protection',
+		changePasswordButton: 'Update password',
+		passwordMismatch: 'New password and confirmation do not match.',
+		passwordUpdatedNotice: 'Password updated.'
+	},
+	auth: {
+		loginTitle: 'Sign in to Mittally',
+		loginSubtitle: 'Enter your owner password to access your ledger.',
+		passwordLabel: 'Password',
+		signInButton: 'Sign in',
+		signingIn: 'Signing in…',
+		signOutButton: 'Sign out',
+		notConfiguredNotice:
+			'Owner password is not configured yet. Run `pnpm reset-password` on the server to set it.'
 	}
 };
 

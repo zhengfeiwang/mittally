@@ -4,6 +4,7 @@ export type ErrorCode =
 	| 'NOT_FOUND'
 	| 'UNAUTHENTICATED'
 	| 'FORBIDDEN'
+	| 'RATE_LIMITED'
 	| 'RECONCILED_CONFIRMATION_REQUIRED';
 
 export class AppError extends Error {
@@ -39,5 +40,7 @@ function defaultStatus(code: ErrorCode): number {
 		case 'CONFLICT':
 		case 'RECONCILED_CONFIRMATION_REQUIRED':
 			return 409;
+		case 'RATE_LIMITED':
+			return 429;
 	}
 }

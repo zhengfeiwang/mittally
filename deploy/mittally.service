@@ -1,0 +1,29 @@
+[Unit]
+Description=Mittally Personal Finance Web App
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mittally
+Group=mittally
+WorkingDirectory=/opt/mittally
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/mittally/mittally.env
+ExecStart=/usr/bin/node /opt/mittally/build/index.js
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/mnt/data/mittally
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mittally
+
+[Install]
+WantedBy=multi-user.target

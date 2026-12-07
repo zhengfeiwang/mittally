@@ -44,6 +44,7 @@ describe('migration runner', () => {
 	it('applies 0001_init to a fresh database', () => {
 		expect(tableNames()).toEqual([
 			'accounts',
+			'app_settings',
 			'calendar_days',
 			'calendar_years',
 			'categories',
@@ -55,6 +56,7 @@ describe('migration runner', () => {
 			'schedule_lines',
 			'schedules',
 			'schema_migrations',
+			'sessions',
 			'settings',
 			'tags',
 			'transaction_lines',
@@ -72,14 +74,16 @@ describe('migration runner', () => {
 		).toEqual([
 			{ version: 1, name: '0001_init.sql' },
 			{ version: 2, name: '0002_account_unique_by_class_type.sql' },
-			{ version: 3, name: '0003_account_notes.sql' }
+			{ version: 3, name: '0003_account_notes.sql' },
+			{ version: 4, name: '0004_auth.sql' },
+			{ version: 5, name: '0005_perf_indexes.sql' }
 		]);
 	});
 
 	it('is idempotent when run again', () => {
 		insertAccount('Checking', 'acc-1');
 		expect(() => applyMigrations(db)).not.toThrow();
-		expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 3 });
+		expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 5 });
 		expect(db.prepare('SELECT COUNT(*) AS n FROM accounts').get()).toEqual({ n: 1 });
 	});
 

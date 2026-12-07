@@ -1,0 +1,14 @@
+[Unit]
+Description=Mittally Consistent SQLite Backup
+
+[Service]
+Type=oneshot
+User=mittally
+Group=mittally
+WorkingDirectory=/opt/mittally
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/mittally/mittally.env
+ExecStart=/usr/bin/node /opt/mittally/scripts/backup.ts
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mittally-backup

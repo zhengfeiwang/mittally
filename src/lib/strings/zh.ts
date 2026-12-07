@@ -321,6 +321,25 @@ export const zh: Strings = {
 		restoreConfirmLabel: '输入 RESTORE 以确认替换',
 		restoreConfirmWord: 'RESTORE',
 		restoreButton: '校验并恢复备份',
-		restoredNotice: '备份已成功恢复。'
+		restoredNotice: '备份已成功恢复。',
+		securityTitle: '安全与密码',
+		securitySetDescription: '设置管理员密码后，访问账本前将需要登录验证。',
+		securityChangeDescription: '修改管理员密码。修改后，其他已登录设备将自动退出。',
+		currentPasswordLabel: '当前密码',
+		newPasswordLabel: '新密码（至少 8 位）',
+		confirmPasswordLabel: '确认新密码',
+		setPasswordButton: '启用密码保护',
+		changePasswordButton: '更新密码',
+		passwordMismatch: '两次输入的新密码不一致。',
+		passwordUpdatedNotice: '密码已更新。'
+	},
+	auth: {
+		loginTitle: '登录 Mittally',
+		loginSubtitle: '请输入密码以访问您的个人账本。',
+		passwordLabel: '密码',
+		signInButton: '登录',
+		signingIn: '登录中…',
+		signOutButton: '退出登录',
+		notConfiguredNotice: '尚未配置管理员密码，请在服务器上运行 `pnpm reset-password` 进行设置。'
 	}
 };

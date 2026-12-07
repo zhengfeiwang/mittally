@@ -17,7 +17,11 @@
 		"test": "vitest run",
 		"test:e2e": "playwright test",
 		"seed": "node scripts/seed.ts",
-		"seed:reset": "node scripts/seed.ts --reset"
+		"seed:reset": "node scripts/seed.ts --reset",
+		"reset-password": "node scripts/reset-password.ts",
+		"backup": "node scripts/backup.ts",
+		"restore-drill": "node scripts/restore-drill.ts",
+		"benchmark": "node scripts/benchmark.ts"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

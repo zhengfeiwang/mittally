@@ -376,7 +376,7 @@ describe('PRD §10 Acceptance Check 27 (v2 full round-trip, unbalanced split rej
 		const versions = dbA
 			.prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
 			.all() as { version: number }[];
-		expect(versions.map((v) => v.version)).toEqual([1, 2, 3, 99]);
+		expect(versions.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 99]);
 		expect(listAccounts(dbA).combinedBalance).toBe(EXPECTED_BALANCES.combined);
 	});
 });

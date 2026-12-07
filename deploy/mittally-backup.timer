@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Mittally Nightly Backup
+
+[Timer]
+# 03:15 local server time every night, with small random jitter
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

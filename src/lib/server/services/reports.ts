@@ -76,16 +76,15 @@ function buildReportWhere(filter: ReportFilter): PreparedReportWhere {
 	if (filter.untagged) {
 		ordinaryConditions.push('NOT EXISTS (SELECT 1 FROM line_tags lt WHERE lt.line_id = l.id)');
 	} else if (tagIds.length > 0) {
-		const ph = tagIds.map(() => '?').join(', ');
 		if (tagMode === 'all') {
-			ordinaryConditions.push(`l.id IN (
-				SELECT line_id FROM line_tags
-				WHERE tag_id IN (${ph})
-				GROUP BY line_id
-				HAVING COUNT(DISTINCT tag_id) = ?
-			)`);
-			ordinaryParams.push(...tagIds, tagIds.length);
+			for (const tid of tagIds) {
+				ordinaryConditions.push(
+					'EXISTS (SELECT 1 FROM line_tags lt WHERE lt.line_id = l.id AND lt.tag_id = ?)'
+				);
+				ordinaryParams.push(tid);
+			}
 		} else {
+			const ph = tagIds.map(() => '?').join(', ');
 			ordinaryConditions.push(`EXISTS (
 				SELECT 1 FROM line_tags lt
 				WHERE lt.line_id = l.id AND lt.tag_id IN (${ph})
@@ -109,15 +108,31 @@ function queryOrdinarySummary(
 	ordinarySql: string,
 	ordinaryParams: unknown[]
 ): ActivitySummary {
-	const lines = db
+	const row = db
 		.prepare(
-			`SELECT l.amount AS amount, l.transaction_id AS transactionId
+			`SELECT
+				COUNT(l.id) AS line_count,
+				COUNT(DISTINCT l.transaction_id) AS txn_count,
+				COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
+				COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
 			 FROM transaction_lines l
 			 JOIN transactions t ON t.id = l.transaction_id
 			 WHERE ${ordinarySql}`
 		)
-		.all(...ordinaryParams) as { amount: number; transactionId: string }[];
-	return summarize(lines);
+		.get(...ordinaryParams) as {
+		line_count: number;
+		txn_count: number;
+		money_in: number;
+		money_out: number;
+	};
+	void summarize;
+	return {
+		moneyIn: row.money_in,
+		moneyOut: row.money_out,
+		net: row.money_in - row.money_out,
+		count: row.line_count,
+		transactionCount: row.txn_count
+	};
 }
 
 /**

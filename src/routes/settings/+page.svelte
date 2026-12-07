@@ -22,6 +22,41 @@
 	let restoreFileName = $state('');
 	let restoreConfirmText = $state('');
 
+	// Security / Password state
+	let currentPassword = $state('');
+	let newPassword = $state('');
+	let confirmPassword = $state('');
+
+	async function handlePasswordSubmit(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (busy) return;
+		if (newPassword !== confirmPassword) {
+			errorMsg = s.settings.passwordMismatch;
+			return;
+		}
+		busy = true;
+		errorMsg = null;
+		noticeMsg = null;
+		try {
+			await apiRequest('/api/auth/password', {
+				method: 'POST',
+				body: {
+					currentPassword: data.passwordConfigured ? currentPassword : undefined,
+					newPassword
+				}
+			});
+			currentPassword = '';
+			newPassword = '';
+			confirmPassword = '';
+			noticeMsg = s.settings.passwordUpdatedNotice;
+			await invalidateAll();
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function handleFileChange(event: Event): Promise<void> {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
@@ -312,4 +347,51 @@
 			</table>
 		</div>
 	{/if}
+</section>
+
+<section class="card" aria-labelledby="security-heading">
+	<h2 id="security-heading">{s.settings.securityTitle}</h2>
+	<p class="muted" style="margin: -0.35rem 0 0.85rem;">
+		{data.passwordConfigured
+			? s.settings.securityChangeDescription
+			: s.settings.securitySetDescription}
+	</p>
+	<form onsubmit={handlePasswordSubmit} novalidate>
+		<div class="form-grid">
+			{#if data.passwordConfigured}
+				<div class="field">
+					<label for="sec-current-pw">{s.settings.currentPasswordLabel}</label>
+					<input
+						id="sec-current-pw"
+						type="password"
+						autocomplete="current-password"
+						bind:value={currentPassword}
+					/>
+				</div>
+			{/if}
+			<div class="field">
+				<label for="sec-new-pw">{s.settings.newPasswordLabel}</label>
+				<input
+					id="sec-new-pw"
+					type="password"
+					autocomplete="new-password"
+					bind:value={newPassword}
+				/>
+			</div>
+			<div class="field">
+				<label for="sec-confirm-pw">{s.settings.confirmPasswordLabel}</label>
+				<input
+					id="sec-confirm-pw"
+					type="password"
+					autocomplete="new-password"
+					bind:value={confirmPassword}
+				/>
+			</div>
+		</div>
+		<div class="actions">
+			<button type="submit" class="btn btn-primary btn-sm" disabled={busy || !newPassword}>
+				{data.passwordConfigured ? s.settings.changePasswordButton : s.settings.setPasswordButton}
+			</button>
+		</div>
+	</form>
 </section>

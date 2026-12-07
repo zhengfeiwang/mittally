@@ -86,8 +86,6 @@ interface TransactionHeaderRow {
 	notes: string | null;
 	cleared: ClearedState;
 	transfer_id: string | null;
-	counterpart_account_id: string | null;
-	counterpart_account_name: string | null;
 	version: number;
 }
 
@@ -122,15 +120,10 @@ const SELECT_TRANSACTION_HEADERS = `
 		t.notes,
 		t.cleared,
 		t.transfer_id,
-		cp.account_id AS counterpart_account_id,
-		cpa.name AS counterpart_account_name,
 		t.version
 	FROM transactions t
 	JOIN accounts a ON a.id = t.account_id
 	LEFT JOIN payees p ON p.id = t.payee_id
-	LEFT JOIN transactions cp
-		ON cp.transfer_id = t.transfer_id AND t.transfer_id IS NOT NULL AND cp.id <> t.id
-	LEFT JOIN accounts cpa ON cpa.id = cp.account_id
 `;
 
 function hydrateTransactions(
@@ -198,24 +191,58 @@ function hydrateTransactions(
 		linesByTxn.set(line.transaction_id, list);
 	}
 
-	return headers.map((h) => ({
-		id: h.id,
-		accountId: h.account_id,
-		accountName: h.account_name,
-		accountClass: h.account_class,
-		date: h.date,
-		amount: h.amount,
-		kind: h.kind,
-		payeeId: h.payee_id,
-		payeeName: h.payee_name,
-		notes: h.notes,
-		cleared: h.cleared,
-		transferId: h.transfer_id,
-		counterpartAccountId: h.counterpart_account_id,
-		counterpartAccountName: h.counterpart_account_name,
-		version: h.version,
-		lines: linesByTxn.get(h.id) ?? []
-	}));
+	const transferIds = Array.from(
+		new Set(headers.map((h) => h.transfer_id).filter((id): id is string => id !== null))
+	);
+	const counterpartByTxnId = new Map<string, { accountId: string; accountName: string }>();
+	if (transferIds.length > 0) {
+		const trfPh = transferIds.map(() => '?').join(', ');
+		const sides = db
+			.prepare(
+				`SELECT t.id, t.transfer_id, t.account_id, a.name AS account_name
+				 FROM transactions t
+				 JOIN accounts a ON a.id = t.account_id
+				 WHERE t.transfer_id IN (${trfPh})`
+			)
+			.all(...transferIds) as {
+			id: string;
+			transfer_id: string;
+			account_id: string;
+			account_name: string;
+		}[];
+		for (const h of headers) {
+			if (!h.transfer_id) continue;
+			const other = sides.find((s) => s.transfer_id === h.transfer_id && s.id !== h.id);
+			if (other) {
+				counterpartByTxnId.set(h.id, {
+					accountId: other.account_id,
+					accountName: other.account_name
+				});
+			}
+		}
+	}
+
+	return headers.map((h) => {
+		const cp = counterpartByTxnId.get(h.id);
+		return {
+			id: h.id,
+			accountId: h.account_id,
+			accountName: h.account_name,
+			accountClass: h.account_class,
+			date: h.date,
+			amount: h.amount,
+			kind: h.kind,
+			payeeId: h.payee_id,
+			payeeName: h.payee_name,
+			notes: h.notes,
+			cleared: h.cleared,
+			transferId: h.transfer_id,
+			counterpartAccountId: cp?.accountId ?? null,
+			counterpartAccountName: cp?.accountName ?? null,
+			version: h.version,
+			lines: linesByTxn.get(h.id) ?? []
+		};
+	});
 }
 
 interface PreparedLine {
@@ -733,16 +760,15 @@ export function listTransactions(
 	if (filter.untagged) {
 		lineConditions.push('NOT EXISTS (SELECT 1 FROM line_tags lt WHERE lt.line_id = l.id)');
 	} else if (tagIds.length > 0) {
-		const ph = tagIds.map(() => '?').join(', ');
 		if (tagMode === 'all') {
-			lineConditions.push(`l.id IN (
-				SELECT line_id FROM line_tags
-				WHERE tag_id IN (${ph})
-				GROUP BY line_id
-				HAVING COUNT(DISTINCT tag_id) = ?
-			)`);
-			lineParams.push(...tagIds, tagIds.length);
+			for (const tid of tagIds) {
+				lineConditions.push(
+					'EXISTS (SELECT 1 FROM line_tags lt WHERE lt.line_id = l.id AND lt.tag_id = ?)'
+				);
+				lineParams.push(tid);
+			}
 		} else {
+			const ph = tagIds.map(() => '?').join(', ');
 			lineConditions.push(`EXISTS (
 				SELECT 1 FROM line_tags lt
 				WHERE lt.line_id = l.id AND lt.tag_id IN (${ph})
@@ -821,19 +847,36 @@ export function listTransactions(
 	// Activity summary ALWAYS aggregates the full matching ordinary set independent of paging (RPT-06).
 	const summaryConditions = ["t.kind = 'ordinary'", ...headerConditions, ...lineConditions];
 	const summaryParams = [...headerParams, ...lineParams];
-	const matchingOrdinaryLines = db
+	const needsPayeeJoin = Boolean(filter.q && filter.q.trim());
+	const aggRow = db
 		.prepare(
-			`SELECT l.amount AS amount, l.transaction_id AS transactionId
+			`SELECT
+				COUNT(l.id) AS line_count,
+				COUNT(DISTINCT l.transaction_id) AS txn_count,
+				COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0) AS money_in,
+				COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0) AS money_out
 			 FROM transaction_lines l
 			 JOIN transactions t ON t.id = l.transaction_id
-			 LEFT JOIN payees p ON p.id = t.payee_id
+			 ${needsPayeeJoin ? 'LEFT JOIN payees p ON p.id = t.payee_id' : ''}
 			 WHERE ${summaryConditions.join(' AND ')}`
 		)
-		.all(...summaryParams) as { amount: number; transactionId: string }[];
+		.get(...summaryParams) as {
+		line_count: number;
+		txn_count: number;
+		money_in: number;
+		money_out: number;
+	};
 
-	const summary: ActivitySummary = summarize(matchingOrdinaryLines);
+	const summary: ActivitySummary = {
+		moneyIn: aggRow.money_in,
+		moneyOut: aggRow.money_out,
+		net: aggRow.money_in - aggRow.money_out,
+		count: aggRow.line_count,
+		transactionCount: aggRow.txn_count
+	};
 
 	void isOrdinary;
+	void summarize;
 	return { transactions, summary, totalCount, nextCursor, hasMore };
 }
 
