@@ -7,6 +7,8 @@ test('M4 end-to-end: create due schedule, see nav badge, approve, verify transac
 }) => {
 	// 1. Create an account with opening balance 5,000.00
 	await page.goto('/accounts', { waitUntil: 'networkidle' });
+	const addBtn = page.getByRole('button', { name: '+ Add account' });
+	if (await addBtn.isVisible()) await addBtn.click();
 	await page.getByLabel('Account name').fill('Schedule Bank');
 	await page.getByLabel('Opening balance (CNY)').fill('5000.00');
 	await page.getByRole('button', { name: 'Create account' }).click();

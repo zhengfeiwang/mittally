@@ -7,6 +7,8 @@ test('M2 end-to-end: categories, split transaction with per-line tag, transfer, 
 }) => {
 	// 1. Create two accounts: Debit Card (cash) and Visa (credit)
 	await page.goto('/accounts', { waitUntil: 'networkidle' });
+	const addBtn = page.getByRole('button', { name: '+ Add account' });
+	if (await addBtn.isVisible()) await addBtn.click();
 	await page.getByLabel('Account name').fill('Debit Card');
 	await page.getByLabel('Opening balance (CNY)').fill('2000.00');
 	await page.getByRole('button', { name: 'Create account' }).click();
@@ -31,23 +33,19 @@ test('M2 end-to-end: categories, split transaction with per-line tag, transfer, 
 	// 3. Record a split transaction on Visa: -300.00 = -200 Groceries + -100 Household [Moving]
 	await page.goto('/', { waitUntil: 'networkidle' });
 	const entryForm = page.getByRole('region', { name: 'Record transaction' });
-	await entryForm.getByLabel('Account').selectOption({ label: 'Visa' });
+	await entryForm.getByLabel('Account').click();
+	await entryForm.getByRole('option', { name: 'Visa', exact: true }).click();
 	await entryForm.getByLabel('Amount (CNY)').fill('300.00');
 	await entryForm.getByLabel('Payee').fill('Supermarket');
+	await entryForm.getByRole('option', { name: '+ Create "Supermarket"' }).click();
 	await entryForm.getByRole('button', { name: 'Split into multiple lines' }).click();
 
 	await page.getByLabel('Line 1 Amount (CNY)').fill('200.00');
-	await page
-		.getByLabel('Line 1 Amount (CNY)')
-		.locator('../..')
-		.getByLabel('Category')
-		.selectOption({ label: 'Groceries' });
+	await page.getByLabel('Line 1 Amount (CNY)').locator('../..').getByLabel('Category').click();
+	await entryForm.getByRole('option', { name: 'Groceries', exact: true }).click();
 	await page.getByLabel('Line 2 Amount (CNY)').fill('100.00');
-	await page
-		.getByLabel('Line 2 Amount (CNY)')
-		.locator('../..')
-		.getByLabel('Category')
-		.selectOption({ label: 'Household' });
+	await page.getByLabel('Line 2 Amount (CNY)').locator('../..').getByLabel('Category').click();
+	await entryForm.getByRole('option', { name: 'Household', exact: true }).click();
 	await page.getByLabel('Line 2 new tag').fill('Moving');
 	await page
 		.getByLabel('Line 2 new tag')
@@ -64,13 +62,15 @@ test('M2 end-to-end: categories, split transaction with per-line tag, transfer, 
 	await expect(page.getByTestId('tag-net')).toHaveText('-¥100.00');
 	await expect(page.getByTestId('tag-counts')).toHaveText('1 / 1');
 
-	// 5. Record a 200.00 card payment transfer from Debit Card -> Visa
+	// 5. Record a 200.00 card payment transfer from Debit Card -> Visa via YNAB-style Payee transfer
 	await page.goto('/', { waitUntil: 'networkidle' });
-	await page.getByRole('radiogroup', { name: 'Entry type' }).getByText('Transfer').click();
-	await page.getByLabel('From account').selectOption({ label: 'Debit Card' });
-	await page.getByLabel('To account').selectOption({ label: 'Visa' });
-	await page.getByLabel('Amount (CNY)').fill('200.00');
-	await page.getByRole('button', { name: 'Record transfer' }).click();
+	const transferEntry = page.getByRole('region', { name: 'Record transaction' });
+	await transferEntry.getByLabel('Account').click();
+	await transferEntry.getByRole('option', { name: 'Debit Card', exact: true }).click();
+	await transferEntry.getByLabel('Payee').click();
+	await transferEntry.getByRole('option', { name: /Transfer: Visa/ }).click();
+	await transferEntry.getByLabel('Amount (CNY)').fill('200.00');
+	await transferEntry.getByRole('button', { name: 'Record transfer' }).click();
 	await expect(page.getByText('Transfer recorded.')).toBeVisible();
 
 	// Verify balances on Accounts: Debit Card = 1,800.00, Visa = Owed ¥100.00

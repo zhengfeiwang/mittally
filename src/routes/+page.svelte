@@ -2,6 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
+	import Combobox, { type ComboboxOption } from '$lib/components/Combobox.svelte';
 	import {
 		fenToDecimalString,
 		formatAccountLabel,
@@ -42,6 +43,7 @@
 	let direction = $state<MoneyDirection>('out');
 	let amount = $state('');
 	let payee = $state('');
+	let transferPayeeAccountId = $state<string | null>(null);
 	let notes = $state('');
 	let categoryId = $state('');
 	let userPickedCategory = $state(false);
@@ -148,7 +150,7 @@
 
 	function handlePayeeInput(): void {
 		// PAY-03: Prefill last-used category on single-line entries without overwriting chosen category.
-		if (isSplit || userPickedCategory) return;
+		if (isSplit || userPickedCategory || transferPayeeAccountId) return;
 		const norm = normalizeLocal(payee);
 		if (!norm) return;
 		const matched = activePayees.find((p) => normalizeLocal(p.name) === norm);
@@ -156,6 +158,116 @@
 			const stillActive = activeCategories.some((c) => c.id === matched.lastCategoryId);
 			if (stillActive) categoryId = matched.lastCategoryId;
 		}
+	}
+
+	let accountComboboxOptions = $derived.by<ComboboxOption[]>(() => [
+		...cashAccounts.map((acc) => ({
+			value: acc.id,
+			label: formatAccountLabel(acc, data.accounts, s.accountTypes),
+			sublabel: acc.notes ?? undefined,
+			group: s.accountClasses.cash,
+			keywords: `${acc.name} ${s.accountTypes[acc.type]} ${acc.notes ?? ''}`
+		})),
+		...creditAccounts.map((acc) => ({
+			value: acc.id,
+			label: formatAccountLabel(acc, data.accounts, s.accountTypes),
+			sublabel: acc.notes ?? undefined,
+			group: s.accountClasses.credit,
+			keywords: `${acc.name} ${s.accountTypes[acc.type]} ${acc.notes ?? ''}`
+		}))
+	]);
+
+	let allAccountFilterOptions = $derived.by<ComboboxOption[]>(() =>
+		data.accounts.map((acc) => ({
+			value: acc.id,
+			label: formatAccountLabel(acc, data.accounts, s.accountTypes),
+			sublabel: acc.notes ?? undefined,
+			group: s.accountClasses[acc.class],
+			keywords: `${acc.name} ${s.accountTypes[acc.type]} ${acc.notes ?? ''}`
+		}))
+	);
+
+	let categoryComboboxOptions = $derived.by<ComboboxOption[]>(() =>
+		activeCategories.map((cat) => ({
+			value: cat.id,
+			label: cat.name
+		}))
+	);
+
+	let filterCategoryOptions = $derived.by<ComboboxOption[]>(() => [
+		{ value: 'uncategorized', label: s.common.uncategorized },
+		...data.categories.map((cat) => ({
+			value: cat.id,
+			label: cat.name
+		}))
+	]);
+
+	let filterPayeeOptions = $derived.by<ComboboxOption[]>(() =>
+		data.payees.map((p) => ({
+			value: p.id,
+			label: p.name
+		}))
+	);
+
+	let payeeComboboxOptions = $derived.by<ComboboxOption[]>(() => {
+		const opts: ComboboxOption[] = [];
+		if (!editingTxnId && activeAccounts.length >= 2) {
+			for (const acc of activeAccounts) {
+				if (acc.id === accountId) continue;
+				const label = formatAccountLabel(acc, data.accounts, s.accountTypes);
+				opts.push({
+					value: `transfer:${acc.id}`,
+					label: s.register.payeeTransferPrefix(label),
+					badge: s.transactionKinds.transfer,
+					group: s.register.payeeGroupTransfers,
+					keywords: `${acc.name} ${s.accountTypes[acc.type]} transfer 转账`
+				});
+			}
+		}
+		for (const p of activePayees) {
+			opts.push({
+				value: `payee:${p.id}`,
+				label: p.name,
+				sublabel: p.lastCategoryName ?? undefined,
+				group: s.register.payeeGroupPayees
+			});
+		}
+		return opts;
+	});
+
+	let selectedPayeeComboboxValue = $derived.by(() => {
+		if (transferPayeeAccountId) return `transfer:${transferPayeeAccountId}`;
+		const norm = normalizeLocal(payee);
+		if (!norm) return '';
+		const matched = activePayees.find((p) => normalizeLocal(p.name) === norm);
+		return matched ? `payee:${matched.id}` : '';
+	});
+
+	function handlePayeeOptionSelect(opt: ComboboxOption | null): void {
+		if (!opt) {
+			transferPayeeAccountId = null;
+			payee = '';
+			return;
+		}
+		if (opt.value.startsWith('transfer:')) {
+			transferPayeeAccountId = opt.value.slice('transfer:'.length);
+			payee = '';
+			isSplit = false;
+			splitLines = [];
+			categoryId = '';
+			return;
+		}
+		if (opt.value.startsWith('payee:')) {
+			transferPayeeAccountId = null;
+			payee = opt.label;
+			handlePayeeInput();
+		}
+	}
+
+	function handlePayeeTextChange(nextText: string): void {
+		transferPayeeAccountId = null;
+		payee = nextText;
+		handlePayeeInput();
 	}
 
 	function toggleSplitMode(): void {
@@ -298,6 +410,7 @@
 		idempotencyKey = crypto.randomUUID();
 		amount = '';
 		payee = '';
+		transferPayeeAccountId = null;
 		notes = '';
 		categoryId = '';
 		userPickedCategory = false;
@@ -416,6 +529,24 @@
 					resetForm();
 					savedNotice = s.register.transferSavedNotice;
 				}
+			} else if (transferPayeeAccountId && !editingTxnId) {
+				const transferFrom = direction === 'out' ? accountId : transferPayeeAccountId;
+				const transferTo = direction === 'out' ? transferPayeeAccountId : accountId;
+				await apiRequest('/api/transfers', {
+					method: 'POST',
+					headers: { 'Idempotency-Key': idempotencyKey },
+					body: {
+						fromAccountId: transferFrom,
+						toAccountId: transferTo,
+						date,
+						amount,
+						notes,
+						tagIds: selectedTagIds,
+						newTagNames: pendingNewTags
+					}
+				});
+				resetForm();
+				savedNotice = s.register.transferSavedNotice;
 			} else {
 				const payload = isSplit
 					? {
@@ -771,17 +902,17 @@
 				<div class="form-grid">
 					<div class="field">
 						<label for="trf-from">{s.register.fromAccount}</label>
-						<select
+						<Combobox
 							id="trf-from"
-							bind:value={fromAccountId}
-							aria-invalid={fieldErrors.fromAccountId ? 'true' : undefined}
-						>
-							{#each activeAccounts as acc (acc.id)}
-								<option value={acc.id}>
-									{formatAccountLabel(acc, data.accounts, s.accountTypes)}
-								</option>
-							{/each}
-						</select>
+							options={accountComboboxOptions}
+							value={fromAccountId}
+							placeholder={s.register.selectAccount}
+							noMatchesLabel={s.register.comboboxNoMatches}
+							ariaInvalid={Boolean(fieldErrors.fromAccountId)}
+							onSelect={(opt) => {
+								if (opt) fromAccountId = opt.value;
+							}}
+						/>
 						{#if fieldErrors.fromAccountId}
 							<p class="field-error">{fieldErrors.fromAccountId}</p>
 						{/if}
@@ -789,17 +920,17 @@
 
 					<div class="field">
 						<label for="trf-to">{s.register.toAccount}</label>
-						<select
+						<Combobox
 							id="trf-to"
-							bind:value={toAccountId}
-							aria-invalid={fieldErrors.toAccountId ? 'true' : undefined}
-						>
-							{#each activeAccounts as acc (acc.id)}
-								<option value={acc.id}>
-									{formatAccountLabel(acc, data.accounts, s.accountTypes)}
-								</option>
-							{/each}
-						</select>
+							options={accountComboboxOptions}
+							value={toAccountId}
+							placeholder={s.register.selectAccount}
+							noMatchesLabel={s.register.comboboxNoMatches}
+							ariaInvalid={Boolean(fieldErrors.toAccountId)}
+							onSelect={(opt) => {
+								if (opt) toAccountId = opt.value;
+							}}
+						/>
 						{#if fieldErrors.toAccountId}
 							<p class="field-error">{fieldErrors.toAccountId}</p>
 						{/if}
@@ -842,30 +973,22 @@
 				<div class="form-grid">
 					<div class="field">
 						<label for="txn-account">{s.common.account}</label>
-						<select
+						<Combobox
 							id="txn-account"
-							bind:value={accountId}
-							aria-invalid={fieldErrors.accountId ? 'true' : undefined}
-						>
-							{#if cashAccounts.length > 0}
-								<optgroup label={s.accountClasses.cash}>
-									{#each cashAccounts as acc (acc.id)}
-										<option value={acc.id}>
-											{formatAccountLabel(acc, data.accounts, s.accountTypes)}
-										</option>
-									{/each}
-								</optgroup>
-							{/if}
-							{#if creditAccounts.length > 0}
-								<optgroup label={s.accountClasses.credit}>
-									{#each creditAccounts as acc (acc.id)}
-										<option value={acc.id}>
-											{formatAccountLabel(acc, data.accounts, s.accountTypes)}
-										</option>
-									{/each}
-								</optgroup>
-							{/if}
-						</select>
+							options={accountComboboxOptions}
+							value={accountId}
+							placeholder={s.register.selectAccount}
+							noMatchesLabel={s.register.comboboxNoMatches}
+							ariaInvalid={Boolean(fieldErrors.accountId)}
+							onSelect={(opt) => {
+								if (opt) {
+									accountId = opt.value;
+									if (transferPayeeAccountId === opt.value) {
+										transferPayeeAccountId = null;
+									}
+								}
+							}}
+						/>
 						{#if fieldErrors.accountId}
 							<p class="field-error">{fieldErrors.accountId}</p>
 						{/if}
@@ -915,21 +1038,21 @@
 
 					<div class="field">
 						<label for="txn-payee">{s.common.payee}</label>
-						<input
+						<Combobox
 							id="txn-payee"
-							type="text"
-							list="payee-suggestions"
+							options={payeeComboboxOptions}
+							value={selectedPayeeComboboxValue}
+							text={payee}
+							creatable={true}
+							clearable={true}
 							placeholder={s.register.payeePlaceholder}
-							bind:value={payee}
-							oninput={handlePayeeInput}
-							onchange={handlePayeeInput}
-							aria-invalid={fieldErrors.payee ? 'true' : undefined}
+							noMatchesLabel={s.register.comboboxNoMatches}
+							createLabel={s.register.payeeCreateOption}
+							ariaInvalid={Boolean(fieldErrors.payee)}
+							onSelect={handlePayeeOptionSelect}
+							onCreate={handlePayeeTextChange}
+							onTextChange={handlePayeeTextChange}
 						/>
-						<datalist id="payee-suggestions">
-							{#each activePayees as p (p.id)}
-								<option value={p.name}></option>
-							{/each}
-						</datalist>
 						{#if fieldErrors.payee}
 							<p class="field-error">{fieldErrors.payee}</p>
 						{/if}
@@ -938,16 +1061,27 @@
 					{#if !isSplit}
 						<div class="field">
 							<label for="txn-category">{s.common.category}</label>
-							<select
-								id="txn-category"
-								bind:value={categoryId}
-								onchange={() => (userPickedCategory = Boolean(categoryId))}
-							>
-								<option value="">{s.common.uncategorized}</option>
-								{#each activeCategories as cat (cat.id)}
-									<option value={cat.id}>{cat.name}</option>
-								{/each}
-							</select>
+							{#if transferPayeeAccountId}
+								<input
+									id="txn-category"
+									type="text"
+									disabled
+									value={s.register.transferCategoryNotApplicable}
+								/>
+							{:else}
+								<Combobox
+									id="txn-category"
+									options={categoryComboboxOptions}
+									value={categoryId}
+									emptyLabel={s.common.uncategorized}
+									noMatchesLabel={s.register.comboboxNoMatches}
+									clearable={true}
+									onSelect={(opt) => {
+										categoryId = opt?.value ?? '';
+										userPickedCategory = Boolean(categoryId);
+									}}
+								/>
+							{/if}
 						</div>
 					{/if}
 
@@ -962,11 +1096,13 @@
 					</div>
 				</div>
 
-				<div style="margin-top: 0.75rem;">
-					<button type="button" class="btn btn-sm" onclick={toggleSplitMode}>
-						{isSplit ? s.register.singleLineToggle : s.register.splitToggle}
-					</button>
-				</div>
+				{#if !transferPayeeAccountId}
+					<div style="margin-top: 0.75rem;">
+						<button type="button" class="btn btn-sm" onclick={toggleSplitMode}>
+							{isSplit ? s.register.singleLineToggle : s.register.splitToggle}
+						</button>
+					</div>
+				{/if}
 			{/if}
 
 			{#if entryMode === 'transaction' && isSplit}
@@ -996,12 +1132,17 @@
 								</div>
 								<div class="field">
 									<label for={`line-cat-${line.key}`}>{s.common.category}</label>
-									<select id={`line-cat-${line.key}`} bind:value={line.categoryId}>
-										<option value="">{s.common.uncategorized}</option>
-										{#each activeCategories as cat (cat.id)}
-											<option value={cat.id}>{cat.name}</option>
-										{/each}
-									</select>
+									<Combobox
+										id={`line-cat-${line.key}`}
+										options={categoryComboboxOptions}
+										value={line.categoryId}
+										emptyLabel={s.common.uncategorized}
+										noMatchesLabel={s.register.comboboxNoMatches}
+										clearable={true}
+										onSelect={(opt) => {
+											line.categoryId = opt?.value ?? '';
+										}}
+									/>
 								</div>
 								<div class="field">
 									<label for={`line-memo-${line.key}`}>{s.common.memo}</label>
@@ -1157,7 +1298,7 @@
 						{s.register.updateButton}
 					{:else if editingTransferId}
 						{s.register.updateTransferButton}
-					{:else if entryMode === 'transfer'}
+					{:else if entryMode === 'transfer' || transferPayeeAccountId}
 						{s.register.saveTransferButton}
 					{:else}
 						{s.register.saveButton}
@@ -1178,35 +1319,47 @@
 		<div class="form-grid">
 			<div class="field">
 				<label for="f-account">{s.common.account}</label>
-				<select id="f-account" bind:value={fAccountId}>
-					<option value="">{s.common.allAccounts}</option>
-					{#each data.accounts as acc (acc.id)}
-						<option value={acc.id}>
-							{formatAccountLabel(acc, data.accounts, s.accountTypes)}
-						</option>
-					{/each}
-				</select>
+				<Combobox
+					id="f-account"
+					options={allAccountFilterOptions}
+					value={fAccountId}
+					emptyLabel={s.common.allAccounts}
+					noMatchesLabel={s.register.comboboxNoMatches}
+					clearable={true}
+					onSelect={(opt) => {
+						fAccountId = opt?.value ?? '';
+					}}
+				/>
 			</div>
 
 			<div class="field">
 				<label for="f-category">{s.common.category}</label>
-				<select id="f-category" bind:value={fCategoryId}>
-					<option value="">{s.common.allCategories}</option>
-					<option value="uncategorized">{s.common.uncategorized}</option>
-					{#each data.categories as cat (cat.id)}
-						<option value={cat.id}>{cat.name}</option>
-					{/each}
-				</select>
+				<Combobox
+					id="f-category"
+					options={filterCategoryOptions}
+					value={fCategoryId}
+					emptyLabel={s.common.allCategories}
+					noMatchesLabel={s.register.comboboxNoMatches}
+					clearable={true}
+					onSelect={(opt) => {
+						fCategoryId = opt?.value ?? '';
+					}}
+				/>
 			</div>
 
 			<div class="field">
 				<label for="f-payee">{s.common.payee}</label>
-				<select id="f-payee" bind:value={fPayeeId}>
-					<option value="">{s.common.allPayees}</option>
-					{#each data.payees as p (p.id)}
-						<option value={p.id}>{p.name}</option>
-					{/each}
-				</select>
+				<Combobox
+					id="f-payee"
+					options={filterPayeeOptions}
+					value={fPayeeId}
+					emptyLabel={s.common.allPayees}
+					noMatchesLabel={s.register.comboboxNoMatches}
+					clearable={true}
+					onSelect={(opt) => {
+						fPayeeId = opt?.value ?? '';
+					}}
+				/>
 			</div>
 
 			<div class="field">

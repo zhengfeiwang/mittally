@@ -15,6 +15,8 @@ test('M5 end-to-end: export JSON backup, modify data, restore via Settings UI wi
 
 	// 2. Create a temporary account that shouldn't exist after restoring the earlier backup
 	await page.goto('/accounts', { waitUntil: 'networkidle' });
+	const addBtn = page.getByRole('button', { name: '+ Add account' });
+	if (await addBtn.isVisible()) await addBtn.click();
 	await page.getByLabel('Account name').fill('Temporary To Wipe');
 	await page.getByLabel('Opening balance (CNY)').fill('123.45');
 	await page.getByRole('button', { name: 'Create account' }).click();

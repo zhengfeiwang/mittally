@@ -217,3 +217,82 @@ export function reconcileAccount(
 		account: getAccount(db, accountId)!
 	};
 }
+
+export interface AdjustBalanceInput {
+	/** Desired new current/working balance as a decimal CNY string. */
+	targetBalance: string;
+	/** Optional date (defaults to today Asia/Shanghai). */
+	date?: string;
+	/** Optional note for the adjustment transaction. */
+	notes?: string | null;
+}
+
+export interface AdjustBalanceResult {
+	adjustment: ReturnType<typeof getTransaction>;
+	account: NonNullable<ReturnType<typeof getAccount>>;
+}
+
+/**
+ * YNAB-style working balance edit: posts a cleared `adjustment` transaction for
+ * `targetBalance - account.balance` (excluded from ordinary income/expense totals).
+ * No-ops cleanly if the difference is 0.
+ */
+export function adjustAccountBalance(
+	db: Database.Database,
+	accountId: string,
+	input: AdjustBalanceInput,
+	now: Date = new Date()
+): AdjustBalanceResult {
+	const account = getAccount(db, accountId);
+	if (!account) throw new AppError('NOT_FOUND', 'Account not found');
+	if (account.archived) {
+		throw new AppError('VALIDATION', 'Reopen this archived account before adjusting its balance');
+	}
+
+	const parsed = parseFen((input.targetBalance ?? '').trim());
+	if (!parsed.ok) {
+		throw new AppError('VALIDATION', parsed.error, {
+			fieldErrors: { targetBalance: parsed.error }
+		});
+	}
+
+	const date = (input.date ?? '').trim() || todayShanghai(now);
+	if (!isValidDate(date)) {
+		throw new AppError('VALIDATION', 'Invalid calendar date (expected YYYY-MM-DD)', {
+			fieldErrors: { date: 'Invalid calendar date' }
+		});
+	}
+	if (isFutureDate(date, now)) {
+		throw new AppError('VALIDATION', 'Adjustment date cannot be in the future', {
+			fieldErrors: { date: 'Cannot be in the future' }
+		});
+	}
+
+	const difference = parsed.fen - account.balance;
+	if (difference === 0) {
+		return { adjustment: null, account };
+	}
+
+	const notes = input.notes?.trim() ? input.notes.trim() : null;
+	const ts = now.toISOString();
+	const adjustmentTxnId = randomUUID();
+	const lineId = randomUUID();
+
+	db.transaction(() => {
+		db.prepare(
+			`INSERT INTO transactions
+			 (id, account_id, date, amount, kind, payee_id, notes, cleared, transfer_id, version, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, 'adjustment', NULL, ?, 'cleared', NULL, 1, ?, ?)`
+		).run(adjustmentTxnId, accountId, date, difference, notes, ts, ts);
+
+		db.prepare(
+			`INSERT INTO transaction_lines (id, transaction_id, position, amount, category_id, memo)
+			 VALUES (?, ?, 0, ?, NULL, NULL)`
+		).run(lineId, adjustmentTxnId, difference);
+	})();
+
+	return {
+		adjustment: getTransaction(db, adjustmentTxnId),
+		account: getAccount(db, accountId)!
+	};
+}

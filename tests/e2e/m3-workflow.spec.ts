@@ -7,6 +7,8 @@ test('M3 end-to-end: reconcile account with adjustment, inspect Reports, and dri
 }) => {
 	// 1. Create an account with opening 1,000.00
 	await page.goto('/accounts', { waitUntil: 'networkidle' });
+	const addBtn = page.getByRole('button', { name: '+ Add account' });
+	if (await addBtn.isVisible()) await addBtn.click();
 	await page.getByLabel('Account name').fill('Reconcile Bank');
 	await page.getByLabel('Opening balance (CNY)').fill('1000.00');
 	await page.getByRole('button', { name: 'Create account' }).click();
@@ -15,7 +17,8 @@ test('M3 end-to-end: reconcile account with adjustment, inspect Reports, and dri
 	// 2. Record a -200.00 purchase on Reconcile Bank
 	await page.goto('/', { waitUntil: 'networkidle' });
 	const entryForm = page.getByRole('region', { name: 'Record transaction' });
-	await entryForm.getByLabel('Account').selectOption({ label: 'Reconcile Bank' });
+	await entryForm.getByLabel('Account').click();
+	await entryForm.getByRole('option', { name: 'Reconcile Bank', exact: true }).click();
 	await entryForm.getByLabel('Amount (CNY)').fill('200.00');
 	await entryForm.getByLabel('Payee').fill('Utility Co');
 	await entryForm.getByRole('button', { name: 'Record transaction' }).click();

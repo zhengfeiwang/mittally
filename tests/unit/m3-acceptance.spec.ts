@@ -8,6 +8,7 @@ import { createAccount, listAccounts } from '$lib/server/services/accounts';
 import { createCategory } from '$lib/server/services/categories';
 import { AppError } from '$lib/server/services/errors';
 import {
+	adjustAccountBalance,
 	clearThroughToday,
 	getReconcilePreview,
 	listReconciliations,
@@ -370,5 +371,31 @@ describe('PRD §10 Acceptance Check 13 (Pagination vs full totals & Reports)', (
 			tagMode: 'all'
 		});
 		expect(tagAll.combinedSummary).toEqual(EXPECTED_B_SUMMARIES.allMovingReimbursable);
+	});
+
+	it('adjustAccountBalance posts a cleared adjustment excluded from ordinary activity and no-ops when unchanged', () => {
+		const fx = buildFixtureB();
+		const beforeActivity = listTransactions(db).summary;
+
+		// No-op when target matches current balance (1,250.00)
+		const noop = adjustAccountBalance(db, fx.debit.id, { targetBalance: '1250.00' }, NOW);
+		expect(noop.adjustment).toBeNull();
+		expect(noop.account.balance).toBe(125_000);
+
+		// Adjust to 1,300.00 -> posts +50.00 cleared adjustment
+		const adjusted = adjustAccountBalance(
+			db,
+			fx.debit.id,
+			{ targetBalance: '1300.00', date: '2026-09-30' },
+			NOW
+		);
+		expect(adjusted.adjustment).not.toBeNull();
+		expect(adjusted.adjustment!.kind).toBe('adjustment');
+		expect(adjusted.adjustment!.cleared).toBe('cleared');
+		expect(adjusted.adjustment!.amount).toBe(5_000);
+		expect(adjusted.account.balance).toBe(130_000);
+
+		// Ordinary activity totals remain unaffected
+		expect(listTransactions(db).summary).toEqual(beforeActivity);
 	});
 });

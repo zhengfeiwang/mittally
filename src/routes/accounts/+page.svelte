@@ -42,6 +42,10 @@
 	let renamingId = $state<string | null>(null);
 	let renameValue = $state('');
 	let editNotesValue = $state('');
+	let editBalanceValue = $state('');
+
+	let createExpanded = $state<boolean | null>(null);
+	let isCreateOpen = $derived(createExpanded ?? data.accounts.length === 0);
 
 	let editingOpeningId = $state<string | null>(null);
 	let editOpeningDate = $state('');
@@ -114,16 +118,40 @@
 		}
 	}
 
-	async function commitRename(id: string): Promise<void> {
+	async function commitRename(acc: AccountSummary): Promise<void> {
 		saving = true;
 		formError = null;
 		notice = null;
 		try {
-			await apiRequest(`/api/accounts/${id}`, {
+			await apiRequest(`/api/accounts/${acc.id}`, {
 				method: 'PATCH',
 				body: { name: renameValue, notes: editNotesValue }
 			});
+
+			let adjustmentAmount: number | null = null;
+			if (!acc.archived) {
+				const parsedTarget = parseFenInput(editBalanceValue);
+				if (parsedTarget === null) {
+					formError = 'Invalid balance amount';
+					return;
+				}
+				if (parsedTarget !== acc.balance) {
+					const res = await apiRequest<{
+						adjustment: { amount: number } | null;
+						account: AccountSummary;
+					}>(`/api/accounts/${acc.id}/adjust-balance`, {
+						method: 'POST',
+						body: { targetBalance: editBalanceValue }
+					});
+					adjustmentAmount = res.adjustment?.amount ?? null;
+				}
+			}
+
 			renamingId = null;
+			notice =
+				adjustmentAmount !== null
+					? s.accounts.adjustedNotice(formatSignedCny(adjustmentAmount))
+					: s.accounts.updatedNotice;
 			await invalidateAll();
 		} catch (err) {
 			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
@@ -275,7 +303,22 @@
 
 <div class="page-header">
 	<h1>{s.accounts.title}</h1>
+	<button
+		type="button"
+		class={isCreateOpen ? 'btn' : 'btn btn-primary'}
+		aria-expanded={isCreateOpen}
+		onclick={() => (createExpanded = !isCreateOpen)}
+	>
+		{isCreateOpen ? s.common.cancel : `+ ${s.accounts.createTitle}`}
+	</button>
 </div>
+
+{#if formError}
+	<div class="alert alert-error" role="alert">{formError}</div>
+{/if}
+{#if notice}
+	<div class="alert alert-success" role="status">{notice}</div>
+{/if}
 
 <section class="card" aria-labelledby="combined-balance-heading">
 	<h2 id="combined-balance-heading">{s.accounts.combinedBalance}</h2>
@@ -283,121 +326,116 @@
 	<p class="muted" style="margin: 0.35rem 0 0;">{s.accounts.combinedScopeNote}</p>
 </section>
 
-<section class="card" aria-labelledby="create-account-heading">
-	<h2 id="create-account-heading">{s.accounts.createTitle}</h2>
+{#if isCreateOpen}
+	<section class="card" aria-labelledby="create-account-heading">
+		<h2 id="create-account-heading">{s.accounts.createTitle}</h2>
 
-	{#if formError}
-		<div class="alert alert-error" role="alert">{formError}</div>
-	{/if}
-	{#if notice}
-		<div class="alert alert-success" role="status">{notice}</div>
-	{/if}
-
-	<form onsubmit={handleSubmit} novalidate>
-		<div class="form-grid">
-			<div class="field">
-				<label for="acc-name">{s.accounts.nameLabel}</label>
-				<input
-					id="acc-name"
-					type="text"
-					placeholder={s.accounts.namePlaceholder}
-					bind:value={name}
-					aria-invalid={fieldErrors.name ? 'true' : undefined}
-				/>
-				{#if fieldErrors.name}
-					<p class="field-error">{fieldErrors.name}</p>
-				{/if}
-			</div>
-
-			<div class="field">
-				<span class="field-label" id="acc-class-label">{s.accounts.classLabel}</span>
-				<div class="segmented" role="radiogroup" aria-labelledby="acc-class-label">
-					<label>
-						<input
-							type="radio"
-							name="accountClass"
-							value="cash"
-							checked={accountClass === 'cash'}
-							onchange={() => handleClassChange('cash')}
-						/>
-						<span>{s.accountClasses.cash}</span>
-					</label>
-					<label>
-						<input
-							type="radio"
-							name="accountClass"
-							value="credit"
-							checked={accountClass === 'credit'}
-							onchange={() => handleClassChange('credit')}
-						/>
-						<span>{s.accountClasses.credit}</span>
-					</label>
+		<form onsubmit={handleSubmit} novalidate>
+			<div class="form-grid">
+				<div class="field">
+					<label for="acc-name">{s.accounts.nameLabel}</label>
+					<input
+						id="acc-name"
+						type="text"
+						placeholder={s.accounts.namePlaceholder}
+						bind:value={name}
+						aria-invalid={fieldErrors.name ? 'true' : undefined}
+					/>
+					{#if fieldErrors.name}
+						<p class="field-error">{fieldErrors.name}</p>
+					{/if}
 				</div>
-				<p class="field-hint">{s.accountClassDescriptions[accountClass]}</p>
+
+				<div class="field">
+					<span class="field-label" id="acc-class-label">{s.accounts.classLabel}</span>
+					<div class="segmented" role="radiogroup" aria-labelledby="acc-class-label">
+						<label>
+							<input
+								type="radio"
+								name="accountClass"
+								value="cash"
+								checked={accountClass === 'cash'}
+								onchange={() => handleClassChange('cash')}
+							/>
+							<span>{s.accountClasses.cash}</span>
+						</label>
+						<label>
+							<input
+								type="radio"
+								name="accountClass"
+								value="credit"
+								checked={accountClass === 'credit'}
+								onchange={() => handleClassChange('credit')}
+							/>
+							<span>{s.accountClasses.credit}</span>
+						</label>
+					</div>
+					<p class="field-hint">{s.accountClassDescriptions[accountClass]}</p>
+				</div>
+
+				<div class="field">
+					<label for="acc-type">{s.accounts.typeLabel}</label>
+					<select
+						id="acc-type"
+						bind:value={accountType}
+						aria-invalid={fieldErrors.type ? 'true' : undefined}
+					>
+						{#each validTypes as typeOption (typeOption)}
+							<option value={typeOption}>{s.accountTypes[typeOption]}</option>
+						{/each}
+					</select>
+					{#if fieldErrors.type}
+						<p class="field-error">{fieldErrors.type}</p>
+					{/if}
+				</div>
+
+				<div class="field">
+					<label for="acc-opening-date">{s.accounts.openingDateLabel}</label>
+					<input
+						id="acc-opening-date"
+						type="date"
+						bind:value={openingDate}
+						aria-invalid={fieldErrors.openingDate ? 'true' : undefined}
+					/>
+					{#if fieldErrors.openingDate}
+						<p class="field-error">{fieldErrors.openingDate}</p>
+					{/if}
+				</div>
+
+				<div class="field">
+					<label for="acc-opening-balance">{s.accounts.openingBalanceLabel}</label>
+					<input
+						id="acc-opening-balance"
+						type="text"
+						inputmode="decimal"
+						bind:value={openingBalance}
+						aria-invalid={fieldErrors.openingBalance ? 'true' : undefined}
+					/>
+					<p class="field-hint">{s.accounts.openingBalanceHint}</p>
+					{#if fieldErrors.openingBalance}
+						<p class="field-error">{fieldErrors.openingBalance}</p>
+					{/if}
+				</div>
+
+				<div class="field field-full">
+					<label for="acc-notes">{s.common.notes}</label>
+					<input
+						id="acc-notes"
+						type="text"
+						placeholder={s.accounts.notesPlaceholder}
+						bind:value={notes}
+					/>
+				</div>
 			</div>
 
-			<div class="field">
-				<label for="acc-type">{s.accounts.typeLabel}</label>
-				<select
-					id="acc-type"
-					bind:value={accountType}
-					aria-invalid={fieldErrors.type ? 'true' : undefined}
-				>
-					{#each validTypes as typeOption (typeOption)}
-						<option value={typeOption}>{s.accountTypes[typeOption]}</option>
-					{/each}
-				</select>
-				{#if fieldErrors.type}
-					<p class="field-error">{fieldErrors.type}</p>
-				{/if}
+			<div class="actions">
+				<button type="submit" class="btn btn-primary" disabled={saving}>
+					{saving ? s.common.saving : s.accounts.createButton}
+				</button>
 			</div>
-
-			<div class="field">
-				<label for="acc-opening-date">{s.accounts.openingDateLabel}</label>
-				<input
-					id="acc-opening-date"
-					type="date"
-					bind:value={openingDate}
-					aria-invalid={fieldErrors.openingDate ? 'true' : undefined}
-				/>
-				{#if fieldErrors.openingDate}
-					<p class="field-error">{fieldErrors.openingDate}</p>
-				{/if}
-			</div>
-
-			<div class="field">
-				<label for="acc-opening-balance">{s.accounts.openingBalanceLabel}</label>
-				<input
-					id="acc-opening-balance"
-					type="text"
-					inputmode="decimal"
-					bind:value={openingBalance}
-					aria-invalid={fieldErrors.openingBalance ? 'true' : undefined}
-				/>
-				<p class="field-hint">{s.accounts.openingBalanceHint}</p>
-				{#if fieldErrors.openingBalance}
-					<p class="field-error">{fieldErrors.openingBalance}</p>
-				{/if}
-			</div>
-
-			<div class="field field-full">
-				<label for="acc-notes">{s.common.notes}</label>
-				<input
-					id="acc-notes"
-					type="text"
-					placeholder={s.accounts.notesPlaceholder}
-					bind:value={notes}
-				/>
-			</div>
-		</div>
-
-		<div class="actions">
-			<button type="submit" class="btn btn-primary" disabled={saving}>
-				{saving ? s.common.saving : s.accounts.createButton}
-			</button>
-		</div>
-	</form>
-</section>
+		</form>
+	</section>
+{/if}
 
 {#if reconcilePreview}
 	<section class="card" aria-labelledby="reconcile-heading" style="border-color: var(--accent);">
@@ -546,6 +584,11 @@
 								<tr>
 									<td>
 										{#if renamingId === acc.id}
+											{@const parsedEditBalance = parseFenInput(editBalanceValue)}
+											{@const editBalanceDiff =
+												!acc.archived && parsedEditBalance !== null
+													? parsedEditBalance - acc.balance
+													: 0}
 											<div style="display: flex; flex-direction: column; gap: 0.4rem;">
 												<input type="text" aria-label="New account name" bind:value={renameValue} />
 												<input
@@ -554,12 +597,32 @@
 													placeholder={s.accounts.notesPlaceholder}
 													bind:value={editNotesValue}
 												/>
+												{#if !acc.archived}
+													<div class="field" style="gap: 0.2rem;">
+														<label
+															for={`edit-bal-${acc.id}`}
+															style="font-size: 0.78rem; color: var(--text-muted);"
+															>{s.accounts.currentBalanceLabel}</label
+														>
+														<input
+															id={`edit-bal-${acc.id}`}
+															type="text"
+															inputmode="decimal"
+															bind:value={editBalanceValue}
+														/>
+														{#if editBalanceDiff !== 0}
+															<p class="field-hint">
+																{s.accounts.balanceAdjustmentHint(formatSignedCny(editBalanceDiff))}
+															</p>
+														{/if}
+													</div>
+												{/if}
 												<div class="tag-row">
 													<button
 														type="button"
 														class="btn btn-primary btn-sm"
 														disabled={saving}
-														onclick={() => commitRename(acc.id)}
+														onclick={() => commitRename(acc)}
 													>
 														{s.common.save}
 													</button>
@@ -641,6 +704,7 @@
 													renamingId = acc.id;
 													renameValue = acc.name;
 													editNotesValue = acc.notes ?? '';
+													editBalanceValue = fenToDecimalString(acc.balance);
 													editingOpeningId = null;
 												}}
 											>
