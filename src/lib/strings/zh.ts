@@ -17,7 +17,9 @@ export const zh: Strings = {
 		tags: '标签',
 		payees: '收付款方',
 		categories: '分类',
-		reports: '报表'
+		reports: '报表',
+		schedules: '计划',
+		settings: '设置'
 	},
 	common: {
 		save: '保存',
@@ -229,5 +231,68 @@ export const zh: Strings = {
 		exclusionNote:
 			'收支汇总仅统计普通交易明细（不含期初余额、转账和对账调整）。点击任意行可下钻查看对应明细。',
 		empty: '当前筛选范围内暂无普通收支记录。'
+	},
+	schedules: {
+		title: '计划交易',
+		needsApproval: '待审批',
+		noDue: '暂无待审批的计划交易。',
+		approve: '审批入账',
+		editAndApprove: '编辑后入账',
+		confirmApprove: '确认入账',
+		skip: '跳过本次',
+		createTitle: '新建计划',
+		frequency: '重复周期',
+		frequencies: {
+			once: '仅一次',
+			daily: '按天',
+			weekly: '按周',
+			monthly: '按月',
+			yearly: '按年'
+		},
+		interval: '间隔 N',
+		anchorDate: '起始/基准日期',
+		endDate: '结束日期（可选）',
+		endAfterCount: '重复次数上限（可选）',
+		workingDayRule: '工作日顺延/提前',
+		workingDayRules: {
+			none: '不调整（按原日期）',
+			previous: '提前至上一工作日',
+			next: '顺延至下一工作日'
+		},
+		createButton: '创建计划',
+		activeList: '全部计划',
+		upcomingTitle: '未来 30 天计划',
+		noUpcoming: '未来 30 天内暂无计划交易。',
+		noSchedules: '暂无计划交易。',
+		pause: '暂停',
+		resume: '恢复',
+		paused: '已暂停',
+		scheduledBadge: '计划中',
+		shiftedFrom: (nominal: string) => `原日期 ${nominal}`,
+		missingCalendarWarning: '该年份未配置节假日日历（仅按周末判断）',
+		upcomingRegisterNote: '以下灰显条目为未入账的未来计划，审批前不计入账户余额与收支统计。',
+		approvedNotice: '已审批入账。',
+		skippedNotice: '已跳过本次计划。'
+	},
+	settings: {
+		title: '设置',
+		calendarTitle: '中国法定节假日与调休日历',
+		calendarDescription:
+			'按年份维护国务院公布的法定节假日（休）与调休工作日（班）。未加载日历的年份将退化为仅按周末判断并提示警告。',
+		loadedYears: '已加载年份',
+		noYears: '尚未加载任何年份的节假日数据，工作日规则将仅按周末判断。',
+		addYearLabel: '添加已维护年份',
+		addYearButton: '添加年份',
+		addDayTitle: '添加节假日或调休工作日',
+		dayType: '日期类型',
+		dayTypes: {
+			holiday: '法定节假日（休）',
+			workday: '调休工作日（班）'
+		},
+		dayNameLabel: '名称（可选）',
+		dayNamePlaceholder: '例如：国庆节、春节调休',
+		addDayButton: '保存日期',
+		overrideDaysTitle: '已配置的特殊日期',
+		noDays: '暂无已配置的节假日或调休日期。'
 	}
 };

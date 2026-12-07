@@ -1,0 +1,207 @@
+<script lang="ts">
+	import { invalidateAll } from '$app/navigation';
+	import { ApiClientError, apiRequest } from '$lib/api';
+	import { getStrings } from '$lib/strings';
+	import type { CalendarDayType } from '$lib/types';
+	import type { PageData } from './$types';
+
+	let { data }: { data: PageData } = $props();
+	let s = $derived(getStrings(data.locale));
+
+	let yearInput = $state('');
+	let dayDate = $state('');
+	let dayType = $state<CalendarDayType>('holiday');
+	let dayName = $state('');
+
+	let busy = $state(false);
+	let errorMsg = $state<string | null>(null);
+
+	$effect(() => {
+		if (!yearInput && data.today) yearInput = data.today.slice(0, 4);
+		if (!dayDate && data.today) dayDate = data.today;
+	});
+
+	async function handleAddYear(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (busy) return;
+		busy = true;
+		errorMsg = null;
+		try {
+			await apiRequest(`/api/calendar/${Number(yearInput)}`, {
+				method: 'PUT',
+				body: { source: 'owner' }
+			});
+			await invalidateAll();
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleDeleteYear(year: number): Promise<void> {
+		if (!confirm(`Remove calendar data for ${year}?`)) return;
+		busy = true;
+		errorMsg = null;
+		try {
+			await apiRequest(`/api/calendar/${year}`, { method: 'DELETE' });
+			await invalidateAll();
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleAddDay(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (busy) return;
+		busy = true;
+		errorMsg = null;
+		try {
+			await apiRequest(`/api/calendar/days/${dayDate}`, {
+				method: 'PUT',
+				body: { dayType, name: dayName || null }
+			});
+			dayName = '';
+			await invalidateAll();
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleDeleteDay(date: string): Promise<void> {
+		busy = true;
+		errorMsg = null;
+		try {
+			await apiRequest(`/api/calendar/days/${date}`, { method: 'DELETE' });
+			await invalidateAll();
+		} catch (err) {
+			errorMsg = err instanceof ApiClientError ? err.message : s.common.genericError;
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<div class="page-header">
+	<h1>{s.settings.title}</h1>
+</div>
+
+{#if errorMsg}
+	<div class="alert alert-error" role="alert">{errorMsg}</div>
+{/if}
+
+<section class="card" aria-labelledby="calendar-heading">
+	<h2 id="calendar-heading">{s.settings.calendarTitle}</h2>
+	<p class="muted" style="margin: -0.25rem 0 0.9rem;">{s.settings.calendarDescription}</p>
+
+	<h3 style="margin: 0 0 0.5rem; font-size: 0.95rem;">{s.settings.loadedYears}</h3>
+	{#if data.calendar.years.length === 0}
+		<p class="muted">{s.settings.noYears}</p>
+	{:else}
+		<div class="tag-row" style="margin-bottom: 0.75rem;">
+			{#each data.calendar.years as y (y.year)}
+				<span class="tag-pill">
+					{y.year} ({y.dayCount})
+					<button
+						type="button"
+						aria-label={`Remove ${y.year}`}
+						disabled={busy}
+						onclick={() => handleDeleteYear(y.year)}
+					>
+						×
+					</button>
+				</span>
+			{/each}
+		</div>
+	{/if}
+
+	<form onsubmit={handleAddYear} class="tag-input-row" style="max-width: 320px;">
+		<input
+			type="text"
+			inputmode="numeric"
+			aria-label={s.settings.addYearLabel}
+			bind:value={yearInput}
+		/>
+		<button type="submit" class="btn btn-sm" disabled={busy}>
+			{s.settings.addYearButton}
+		</button>
+	</form>
+</section>
+
+<section class="card" aria-labelledby="add-day-heading">
+	<h2 id="add-day-heading">{s.settings.addDayTitle}</h2>
+	<form onsubmit={handleAddDay}>
+		<div class="form-grid">
+			<div class="field">
+				<label for="cal-date">{s.common.date}</label>
+				<input id="cal-date" type="date" bind:value={dayDate} />
+			</div>
+			<div class="field">
+				<label for="cal-type">{s.settings.dayType}</label>
+				<select id="cal-type" bind:value={dayType}>
+					<option value="holiday">{s.settings.dayTypes.holiday}</option>
+					<option value="workday">{s.settings.dayTypes.workday}</option>
+				</select>
+			</div>
+			<div class="field">
+				<label for="cal-name">{s.settings.dayNameLabel}</label>
+				<input
+					id="cal-name"
+					type="text"
+					placeholder={s.settings.dayNamePlaceholder}
+					bind:value={dayName}
+				/>
+			</div>
+		</div>
+		<div class="actions">
+			<button type="submit" class="btn btn-primary btn-sm" disabled={busy}>
+				{s.settings.addDayButton}
+			</button>
+		</div>
+	</form>
+</section>
+
+<section class="card" aria-labelledby="days-list-heading">
+	<h2 id="days-list-heading">{s.settings.overrideDaysTitle}</h2>
+	{#if data.calendar.days.length === 0}
+		<p class="muted">{s.settings.noDays}</p>
+	{:else}
+		<div class="table-wrap">
+			<table>
+				<thead>
+					<tr>
+						<th>{s.common.date}</th>
+						<th>{s.settings.dayType}</th>
+						<th>{s.settings.dayNameLabel}</th>
+						<th>{s.common.actions}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each data.calendar.days as d (d.date)}
+						<tr>
+							<td class="num">{d.date}</td>
+							<td>
+								<span class="badge">{s.settings.dayTypes[d.dayType]}</span>
+							</td>
+							<td>{d.name ?? s.common.none}</td>
+							<td>
+								<button
+									type="button"
+									class="btn btn-sm"
+									disabled={busy}
+									onclick={() => handleDeleteDay(d.date)}
+								>
+									{s.common.delete}
+								</button>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+</section>

@@ -1338,9 +1338,15 @@
 		{/if}
 	</div>
 
-	{#if displayedTransactions.length === 0}
+	{#if displayedTransactions.length === 0 && data.upcomingSchedules.length === 0}
 		<p class="muted">{s.register.empty}</p>
 	{:else}
+		{#if data.upcomingSchedules.length > 0}
+			<p class="muted" style="margin: 0 0 0.6rem;">
+				{s.schedules.upcomingRegisterNote}
+				<a href={resolve('/schedules')}>{s.nav.schedules}</a>
+			</p>
+		{/if}
 		<div class="table-wrap">
 			<table>
 				<thead>
@@ -1357,6 +1363,32 @@
 					</tr>
 				</thead>
 				<tbody>
+					{#each data.upcomingSchedules as occ (`up-${occ.scheduleId}-${occ.occurrenceIndex}`)}
+						<tr class="scheduled-row">
+							<td></td>
+							<td><span class="badge">⏱</span></td>
+							<td class="num">{occ.effectiveDate}</td>
+							<td>
+								{occ.scheduleKind === 'transfer'
+									? `${occ.accountName} → ${occ.toAccountName}`
+									: occ.accountName}
+							</td>
+							<td>
+								{occ.payeeName ?? s.transactionKinds[occ.scheduleKind]}
+								<span class="badge">{s.schedules.scheduledBadge}</span>
+							</td>
+							<td>{occ.lines[0]?.categoryName ?? s.common.none}</td>
+							<td></td>
+							<td class="num">
+								{occ.scheduleKind === 'transfer'
+									? formatCny(occ.amount)
+									: formatSignedCny(occ.amount)}
+							</td>
+							<td>
+								<a class="btn btn-sm" href={resolve('/schedules')}>{s.nav.schedules}</a>
+							</td>
+						</tr>
+					{/each}
 					{#each displayedTransactions as txn (txn.id)}
 						{@const tags = uniqueTags(txn)}
 						{@const isMultiLine = txn.lines.length > 1}

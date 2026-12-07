@@ -197,6 +197,90 @@ export interface TagReport {
 	tagMode: 'any' | 'all';
 }
 
+export type ScheduleKind = 'ordinary' | 'transfer';
+export type ScheduleFrequency = 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type WorkingDayRule = 'none' | 'previous' | 'next';
+export type CalendarDayType = 'holiday' | 'workday';
+export type CalendarSource = 'bundled' | 'owner';
+
+export interface CalendarYearSummary {
+	year: number;
+	source: CalendarSource;
+	note: string | null;
+	dayCount: number;
+	updatedAt: string;
+}
+
+export interface CalendarDayRecord {
+	date: string;
+	dayType: CalendarDayType;
+	name: string | null;
+	source: CalendarSource;
+	updatedAt: string;
+}
+
+export interface CalendarStateResponse {
+	years: CalendarYearSummary[];
+	days: CalendarDayRecord[];
+}
+
+export interface ScheduleLineView {
+	id: string;
+	position: number;
+	amount: number;
+	categoryId: string | null;
+	categoryName: string | null;
+	memo: string | null;
+	tags: TagRef[];
+}
+
+export interface ScheduleOccurrence {
+	scheduleId: string;
+	scheduleKind: ScheduleKind;
+	accountId: string;
+	accountName: string;
+	toAccountId: string | null;
+	toAccountName: string | null;
+	payeeName: string | null;
+	amount: number;
+	notes: string | null;
+	occurrenceIndex: number;
+	nominalDate: string;
+	effectiveDate: string;
+	shifted: boolean;
+	missingCalendarYear: boolean;
+	lines: ScheduleLineView[];
+}
+
+export interface ScheduleView {
+	id: string;
+	kind: ScheduleKind;
+	accountId: string;
+	accountName: string;
+	toAccountId: string | null;
+	toAccountName: string | null;
+	payeeId: string | null;
+	payeeName: string | null;
+	amount: number;
+	notes: string | null;
+	frequency: ScheduleFrequency;
+	interval: number;
+	anchorDate: string;
+	endDate: string | null;
+	endAfterCount: number | null;
+	workingDayRule: WorkingDayRule;
+	nextOccurrence: number;
+	active: boolean;
+	version: number;
+	lines: ScheduleLineView[];
+	nextPreview: {
+		nominalDate: string;
+		effectiveDate: string;
+		shifted: boolean;
+		missingCalendarYear: boolean;
+	} | null;
+}
+
 export interface ApiErrorBody {
 	error: {
 		code: string;

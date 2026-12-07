@@ -127,6 +127,26 @@ a:hover {
 	color: var(--accent);
 }
 
+.nav-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 1.25rem;
+	height: 1.25rem;
+	padding: 0 0.35rem;
+	margin-left: 0.25rem;
+	border-radius: 999px;
+	background: var(--negative);
+	color: #ffffff;
+	font-size: 0.72rem;
+	font-weight: 700;
+}
+
+.scheduled-row {
+	opacity: 0.65;
+	background: var(--surface-muted);
+}
+
 .page {
 	max-width: 980px;
 	margin: 0 auto;

@@ -17,7 +17,9 @@ export const en = {
 		tags: 'Tags',
 		payees: 'Payees',
 		categories: 'Categories',
-		reports: 'Reports'
+		reports: 'Reports',
+		schedules: 'Schedules',
+		settings: 'Settings'
 	},
 	common: {
 		save: 'Save',
@@ -230,6 +232,71 @@ export const en = {
 		exclusionNote:
 			'Activity totals include ordinary lines only (opening balances, transfers, and reconciliation adjustments are excluded). Click any row to inspect contributing entries.',
 		empty: 'No matching ordinary activity in this range.'
+	},
+	schedules: {
+		title: 'Scheduled transactions',
+		needsApproval: 'Needs approval',
+		noDue: 'No scheduled transactions waiting for approval.',
+		approve: 'Approve',
+		editAndApprove: 'Edit & approve',
+		confirmApprove: 'Confirm & approve',
+		skip: 'Skip',
+		createTitle: 'Add schedule',
+		frequency: 'Frequency',
+		frequencies: {
+			once: 'Once',
+			daily: 'Daily',
+			weekly: 'Weekly',
+			monthly: 'Monthly',
+			yearly: 'Yearly'
+		},
+		interval: 'Every N',
+		anchorDate: 'Start / anchor date',
+		endDate: 'End date (optional)',
+		endAfterCount: 'End after N times (optional)',
+		workingDayRule: 'Working-day adjustment',
+		workingDayRules: {
+			none: 'None (exact date)',
+			previous: 'Previous working day',
+			next: 'Next working day'
+		},
+		createButton: 'Create schedule',
+		activeList: 'All schedules',
+		upcomingTitle: 'Upcoming (next 30 days)',
+		noUpcoming: 'No upcoming scheduled occurrences in the next 30 days.',
+		noSchedules: 'No schedules yet.',
+		pause: 'Pause',
+		resume: 'Resume',
+		paused: 'Paused',
+		scheduledBadge: 'Scheduled',
+		shiftedFrom: (nominal: string) => `Shifted from ${nominal}`,
+		missingCalendarWarning: 'Calendar data missing for this year (weekends-only fallback)',
+		upcomingRegisterNote:
+			'Upcoming scheduled occurrences are shown greyed out and excluded from balances and activity totals until approved.',
+		approvedNotice: 'Scheduled transaction approved and recorded.',
+		skippedNotice: 'Occurrence skipped.'
+	},
+	settings: {
+		title: 'Settings',
+		calendarTitle: 'Chinese working-day calendar',
+		calendarDescription:
+			'Mark official public holidays (days off) and makeup workdays (调休) per year. Years without loaded data fall back to weekends-only with a warning.',
+		loadedYears: 'Loaded years',
+		noYears:
+			'No calendar years loaded yet. Schedules using working-day rules will fall back to weekends only.',
+		addYearLabel: 'Mark year as loaded',
+		addYearButton: 'Add year',
+		addDayTitle: 'Add holiday or makeup workday',
+		dayType: 'Day type',
+		dayTypes: {
+			holiday: 'Public holiday (day off)',
+			workday: 'Makeup workday (调休)'
+		},
+		dayNameLabel: 'Label (optional)',
+		dayNamePlaceholder: 'e.g. National Day, Spring Festival',
+		addDayButton: 'Save date',
+		overrideDaysTitle: 'Configured dates',
+		noDays: 'No holiday or makeup-workday overrides configured yet.'
 	}
 };
 

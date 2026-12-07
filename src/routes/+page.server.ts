@@ -2,6 +2,7 @@ import { getDb } from '$lib/server/db/connection';
 import { listAccounts } from '$lib/server/services/accounts';
 import { listCategories } from '$lib/server/services/categories';
 import { listPayees } from '$lib/server/services/payees';
+import { listUpcomingOccurrences } from '$lib/server/services/schedules';
 import { listTags } from '$lib/server/services/tags';
 import { listTransactions } from '$lib/server/services/transactions';
 import type { PageServerLoad } from './$types';
@@ -39,6 +40,8 @@ export const load: PageServerLoad = ({ url }) => {
 		limit: 50
 	});
 
+	const upcomingSchedules = listUpcomingOccurrences(db, 30);
+
 	return {
 		accounts,
 		tags: allTags.filter((t) => !t.archived),
@@ -46,6 +49,7 @@ export const load: PageServerLoad = ({ url }) => {
 		categories,
 		payees,
 		transactions,
+		upcomingSchedules,
 		summary,
 		totalCount,
 		nextCursor,

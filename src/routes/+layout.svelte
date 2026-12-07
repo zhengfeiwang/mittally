@@ -12,12 +12,14 @@
 	let s = $derived(getStrings(data.locale));
 
 	let navItems = $derived([
-		{ href: '/' as const, label: s.nav.register },
-		{ href: '/accounts' as const, label: s.nav.accounts },
-		{ href: '/tags' as const, label: s.nav.tags },
-		{ href: '/payees' as const, label: s.nav.payees },
-		{ href: '/categories' as const, label: s.nav.categories },
-		{ href: '/reports' as const, label: s.nav.reports }
+		{ href: '/' as const, label: s.nav.register, badge: 0 },
+		{ href: '/accounts' as const, label: s.nav.accounts, badge: 0 },
+		{ href: '/tags' as const, label: s.nav.tags, badge: 0 },
+		{ href: '/payees' as const, label: s.nav.payees, badge: 0 },
+		{ href: '/categories' as const, label: s.nav.categories, badge: 0 },
+		{ href: '/reports' as const, label: s.nav.reports, badge: 0 },
+		{ href: '/schedules' as const, label: s.nav.schedules, badge: data.dueScheduleCount },
+		{ href: '/settings' as const, label: s.nav.settings, badge: 0 }
 	]);
 
 	function isCurrent(href: string): boolean {
@@ -52,6 +54,9 @@
 			{#each navItems as item (item.href)}
 				<a href={resolve(item.href)} aria-current={isCurrent(item.href) ? 'page' : undefined}>
 					{item.label}
+					{#if item.badge > 0}
+						<span class="nav-badge" data-testid="due-badge">{item.badge}</span>
+					{/if}
 				</a>
 			{/each}
 			<button
