@@ -669,7 +669,9 @@
 										{@const cpLabel = txn.counterpartAccountType
 											? `${txn.counterpartAccountName} (${s.accountTypes[txn.counterpartAccountType]})`
 											: txn.counterpartAccountName}
-										{txn.amount < 0 ? `Transfer → ${cpLabel}` : `Transfer ← ${cpLabel}`}
+										{txn.amount < 0
+											? s.register.transferToLabel(cpLabel)
+											: s.register.transferFromLabel(cpLabel)}
 										<span class="badge">{s.transactionKinds.transfer}</span>
 									{:else}
 										{txn.payeeName ?? s.transactionKinds[txn.kind]}

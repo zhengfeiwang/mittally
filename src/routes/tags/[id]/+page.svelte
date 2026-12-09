@@ -235,9 +235,19 @@
 							</td>
 							<td>
 								<div>
-									{txn.payeeName ?? s.transactionKinds[txn.kind]}
-									{#if txn.kind !== 'ordinary'}
-										<span class="badge">{s.transactionKinds[txn.kind]}</span>
+									{#if txn.kind === 'transfer' && txn.counterpartAccountName}
+										{@const cpLabel = txn.counterpartAccountType
+											? `${txn.counterpartAccountName} (${s.accountTypes[txn.counterpartAccountType]})`
+											: txn.counterpartAccountName}
+										{txn.amount < 0
+											? s.register.transferToLabel(cpLabel)
+											: s.register.transferFromLabel(cpLabel)}
+										<span class="badge">{s.transactionKinds.transfer}</span>
+									{:else}
+										{txn.payeeName ?? s.transactionKinds[txn.kind]}
+										{#if txn.kind !== 'ordinary'}
+											<span class="badge">{s.transactionKinds[txn.kind]}</span>
+										{/if}
 									{/if}
 								</div>
 								{#if txn.notes}

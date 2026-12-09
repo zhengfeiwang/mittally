@@ -137,6 +137,8 @@ export const en = {
 		payeeGroupTransfers: 'Transfer to / from account',
 		payeeGroupPayees: 'Payees',
 		payeeTransferPrefix: (accountLabel: string) => `Transfer: ${accountLabel}`,
+		transferToLabel: (accountLabel: string) => `Transfer → ${accountLabel}`,
+		transferFromLabel: (accountLabel: string) => `Transfer ← ${accountLabel}`,
 		payeeCreateOption: (name: string) => `Create "${name}"`,
 		transferCategoryNotApplicable: 'Category not needed for transfers',
 		comboboxNoMatches: 'No matches',

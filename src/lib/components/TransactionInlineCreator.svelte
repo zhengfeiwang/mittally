@@ -732,7 +732,8 @@
 							{@const active = selectedTagIds.includes(tag.id)}
 							<button
 								type="button"
-								class={`tag-pill ${active ? 'tag-pill-active' : ''}`}
+								class={`tag-pill ${active ? 'tag-pill-selected' : 'tag-pill-muted'}`}
+								aria-pressed={active}
 								onclick={() => toggleExistingTag(tag.id)}
 							>
 								{tag.name}
@@ -741,7 +742,7 @@
 						{#each pendingNewTags as name (name)}
 							<button
 								type="button"
-								class="tag-pill tag-pill-active"
+								class="tag-pill tag-pill-selected"
 								onclick={() => removePendingTag(name)}
 							>
 								+ {name} ×
@@ -874,7 +875,8 @@
 												{@const active = line.tagIds.includes(tag.id)}
 												<button
 													type="button"
-													class={`tag-pill ${active ? 'tag-pill-active' : ''}`}
+													class={`tag-pill ${active ? 'tag-pill-selected' : 'tag-pill-muted'}`}
+													aria-pressed={active}
 													onclick={() => toggleSplitLineExistingTag(line.key, tag.id)}
 												>
 													{tag.name}
@@ -883,7 +885,7 @@
 											{#each line.newTagNames as name (name)}
 												<button
 													type="button"
-													class="tag-pill tag-pill-active"
+													class="tag-pill tag-pill-selected"
 													onclick={() => removeSplitLinePendingTag(line.key, name)}
 												>
 													+ {name} ×

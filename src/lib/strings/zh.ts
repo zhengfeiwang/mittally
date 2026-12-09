@@ -137,6 +137,8 @@ export const zh: Strings = {
 		payeeGroupTransfers: '账户间转账',
 		payeeGroupPayees: '已有收付款方',
 		payeeTransferPrefix: (accountLabel: string) => `转账：${accountLabel}`,
+		transferToLabel: (accountLabel: string) => `转账 → ${accountLabel}`,
+		transferFromLabel: (accountLabel: string) => `转账 ← ${accountLabel}`,
 		payeeCreateOption: (name: string) => `新建「${name}」`,
 		transferCategoryNotApplicable: '转账无需选择分类',
 		comboboxNoMatches: '无匹配项',
