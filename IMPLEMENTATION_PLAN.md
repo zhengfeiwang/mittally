@@ -184,6 +184,18 @@ JSON REST-style endpoints under `/api`, thin handlers over services. All mutatio
 - Recovery: `pnpm reset-password` run over SSH on the VM. No email flow for one user.
 - HTTPS terminates at Caddy on the VM (automatic Let's Encrypt renewal).
 
+### Agent-readiness & API completeness notes (future)
+
+All UI mutations already go through `/api/*` (pages only use read-only SSR `load` functions), and `Idempotency-Key`, `If-Version`, and structured JSON error responses are in place. To keep future agent/MCP integration straightforward:
+
+- **API-first rule for new features:** Expose every new operation (read and write) via `/api/*` rather than SSR-only loaders or SvelteKit form actions.
+- **Small read-endpoint gaps to fill when needed:**
+  - Single-resource `GET` handlers (services already exist): `GET /api/accounts/:id`, `GET /api/categories/:id`, `GET /api/payees/:id`.
+  - `GET /api/auth/me` (or `/api/auth/status`) to expose auth/password-configured status outside SSR loaders.
+  - Optional listing/filtering conveniences: `GET /api/transfers` (or a `kind` filter on `GET /api/transactions`), `?includeArchived=false` on `GET /api/accounts`, and `newTagNames` support on `POST /api/tags/bulk`.
+- **Agent authentication (separate design decision):** Auth currently relies on the `mittally_session` HttpOnly cookie plus the `X-Requested-With: fetch` CSRF header on mutations. When connecting an agent, consider adding Bearer API keys / Personal Access Tokens (potentially with read-only vs. read-write scopes, revocation in `/settings`, and CSRF-header exemption for Bearer-authenticated requests) rather than sharing the owner password.
+- **Discoverability:** Route-level Zod schemas can later back an OpenAPI spec or a thin MCP server wrapper.
+
 ## 6. Frontend design (Svelte)
 
 Pages (all responsive, phone-first forms):
