@@ -292,7 +292,12 @@
 
 <section class="card" aria-labelledby="combined-balance-heading">
 	<h2 id="combined-balance-heading">{s.accounts.combinedBalance}</h2>
-	<div class="stat-value num" style="font-size: 1.5rem;">{formatCny(data.combinedBalance)}</div>
+	<div
+		class={`stat-value num ${data.combinedBalance > 0 ? 'positive' : data.combinedBalance < 0 ? 'negative' : ''}`}
+		style="font-size: 1.5rem;"
+	>
+		{formatCny(data.combinedBalance)}
+	</div>
 	<p class="muted" style="margin: 0.35rem 0 0;">{s.accounts.combinedScopeNote}</p>
 </section>
 
@@ -622,11 +627,15 @@
 										{/if}
 									</td>
 									<td>{s.accountTypes[acc.type]}</td>
-									<td class="num">
-										{formatAccountBalance(acc.clearedBalance, acc.class, s.common.owedPrefix)}
+									<td
+										class={`num ${acc.clearedBalance > 0 ? 'positive' : acc.clearedBalance < 0 ? 'negative' : ''}`}
+									>
+										{formatAccountBalance(acc.clearedBalance)}
 									</td>
-									<td class={`num ${acc.balance < 0 ? 'negative' : ''}`}>
-										{formatAccountBalance(acc.balance, acc.class, s.common.owedPrefix)}
+									<td
+										class={`num ${acc.balance > 0 ? 'positive' : acc.balance < 0 ? 'negative' : ''}`}
+									>
+										{formatAccountBalance(acc.balance)}
 									</td>
 									<td>
 										<div class="tag-row">

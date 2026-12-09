@@ -1,5 +1,4 @@
 import type { AccountClass, AccountType } from './types.ts';
-import { en } from './strings/en.ts';
 
 const MONEY_PATTERN = /^([+-]?)(\d+)(?:\.(\d{1,2}))?$/;
 
@@ -36,19 +35,16 @@ export function formatSignedCny(fen: number): string {
 }
 
 /**
- * Formats an account balance. Negative credit-class balances display as "Owed ¥X" / "待还 ¥X" (ACC-03).
- */
-/**
- * Formats an account balance. Negative credit-class balances display as "Owed ¥X" / "待还 ¥X" (ACC-03).
+ * Formats an account balance cleanly as signed CNY (e.g. "¥500.00", "-¥100.00", "¥0.00").
+ * Visual distinction uses color (green for positive, red for negative).
  */
 export function formatAccountBalance(
 	fen: number,
-	accountClass: AccountClass,
-	owedPrefix: string = en.common.owedPrefix
+	_accountClass?: AccountClass,
+	_owedPrefix?: string
 ): string {
-	if (accountClass === 'credit' && fen < 0) {
-		return `${owedPrefix} ${formatCny(Math.abs(fen))}`;
-	}
+	void _accountClass;
+	void _owedPrefix;
 	return formatCny(fen);
 }
 

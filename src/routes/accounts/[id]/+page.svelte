@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import RowContextMenu from '$lib/components/RowContextMenu.svelte';
+	import TransactionInlineCreator from '$lib/components/TransactionInlineCreator.svelte';
 	import TransactionInlineEditor from '$lib/components/TransactionInlineEditor.svelte';
 	import { formatAccountBalance, formatCny, formatSignedCny } from '$lib/format';
 	import { getStrings } from '$lib/strings';
@@ -22,13 +23,25 @@
 	let currentHasMore = $state(false);
 	let loadingMore = $state(false);
 	let expandedTxnIds = $state<string[]>([]);
+	let isAddingNew = $state(false);
 	let inlineEditTxnId = $state<string | null>(null);
 	let ctxMenu = $state<{ txn: TransactionView; x: number; y: number } | null>(null);
 	let errorMsg = $state<string | null>(null);
 	let noticeMsg = $state<string | null>(null);
 
+	let activeFilterCount = $derived.by(() => {
+		let count = 0;
+		if (data.filters.dateFrom || data.filters.dateTo) count++;
+		if (data.filters.cleared) count++;
+		if (data.filters.q) count++;
+		return count;
+	});
+	let filtersExpanded = $state<boolean | null>(null);
+	let isFiltersOpen = $derived(filtersExpanded ?? activeFilterCount > 0);
+
 	let displayedTransactions = $derived([...data.transactions, ...loadedMore]);
 
+	let lastAccountId = $state('');
 	$effect(() => {
 		fDateFrom = data.filters.dateFrom;
 		fDateTo = data.filters.dateTo;
@@ -37,6 +50,11 @@
 		loadedMore = [];
 		currentNextCursor = data.nextCursor;
 		currentHasMore = data.hasMore;
+		if (lastAccountId && lastAccountId !== data.account.id) {
+			isAddingNew = false;
+			inlineEditTxnId = null;
+		}
+		lastAccountId = data.account.id;
 	});
 
 	function uniqueTags(txn: TransactionView): TagRef[] {
@@ -160,8 +178,6 @@
 			}
 		}
 	}
-
-	let recordHref = $derived(`${resolve('/')}?accountId=${encodeURIComponent(data.account.id)}`);
 </script>
 
 <div class="page-header">
@@ -183,10 +199,31 @@
 			<p class="muted" style="margin: 0.25rem 0 0;">{data.account.notes}</p>
 		{/if}
 	</div>
-	{#if !data.account.archived}
-		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-		<a class="btn btn-primary" href={recordHref}>+ {s.accounts.recordInAccount}</a>
-	{/if}
+	<div class="tag-row">
+		<button
+			type="button"
+			class="btn"
+			aria-expanded={isFiltersOpen}
+			onclick={() => (filtersExpanded = !isFiltersOpen)}
+		>
+			{activeFilterCount > 0
+				? s.register.activeFiltersCount(activeFilterCount)
+				: s.register.filtersToggle}
+		</button>
+		{#if !data.account.archived}
+			<button
+				type="button"
+				class={isAddingNew ? 'btn' : 'btn btn-primary'}
+				aria-expanded={isAddingNew}
+				onclick={() => {
+					isAddingNew = !isAddingNew;
+					if (isAddingNew) inlineEditTxnId = null;
+				}}
+			>
+				{isAddingNew ? s.common.cancel : `+ ${s.register.addTransactionButton}`}
+			</button>
+		{/if}
+	</div>
 </div>
 
 {#if errorMsg}
@@ -201,14 +238,18 @@
 	<div class="summary-grid">
 		<div class="stat">
 			<div class="stat-label">{s.common.balance}</div>
-			<div class={`stat-value num ${data.account.balance < 0 ? 'negative' : ''}`}>
-				{formatAccountBalance(data.account.balance, data.account.class, s.common.owedPrefix)}
+			<div
+				class={`stat-value num ${data.account.balance > 0 ? 'positive' : data.account.balance < 0 ? 'negative' : ''}`}
+			>
+				{formatAccountBalance(data.account.balance)}
 			</div>
 		</div>
 		<div class="stat">
 			<div class="stat-label">{s.reconcile.clearedBalance}</div>
-			<div class="stat-value num">
-				{formatAccountBalance(data.account.clearedBalance, data.account.class, s.common.owedPrefix)}
+			<div
+				class={`stat-value num ${data.account.clearedBalance > 0 ? 'positive' : data.account.clearedBalance < 0 ? 'negative' : ''}`}
+			>
+				{formatAccountBalance(data.account.clearedBalance)}
 			</div>
 		</div>
 		<div class="stat">
@@ -231,40 +272,47 @@
 	<p class="muted" style="margin: 0.65rem 0 0;">{s.register.activityExclusionNote}</p>
 </section>
 
-<section class="card" aria-labelledby="account-filters-heading">
-	<h2 id="account-filters-heading">{s.register.filtersHeading}</h2>
-	<form onsubmit={applyFilters}>
-		<div class="form-grid">
-			<div class="field">
-				<label for="af-from">{s.common.fromDate}</label>
-				<input id="af-from" type="date" bind:value={fDateFrom} />
+{#if isFiltersOpen}
+	<section class="card" aria-labelledby="account-filters-heading">
+		<h2 id="account-filters-heading">{s.register.filtersHeading}</h2>
+		<form onsubmit={applyFilters}>
+			<div class="form-grid">
+				<div class="field">
+					<label for="af-from">{s.common.fromDate}</label>
+					<input id="af-from" type="date" bind:value={fDateFrom} />
+				</div>
+				<div class="field">
+					<label for="af-to">{s.common.toDate}</label>
+					<input id="af-to" type="date" bind:value={fDateTo} />
+				</div>
+				<div class="field">
+					<label for="af-clr">{s.register.clearedColTitle}</label>
+					<select id="af-clr" bind:value={fCleared}>
+						<option value="">{s.common.allDirections}</option>
+						<option value="uncleared">{s.reconcile.clearedStates.uncleared} (U)</option>
+						<option value="cleared">{s.reconcile.clearedStates.cleared} (C)</option>
+						<option value="reconciled">{s.reconcile.clearedStates.reconciled} (R)</option>
+					</select>
+				</div>
+				<div class="field">
+					<label for="af-q">{s.common.search}</label>
+					<input
+						id="af-q"
+						type="text"
+						placeholder={s.common.searchPlaceholder}
+						bind:value={fQuery}
+					/>
+				</div>
 			</div>
-			<div class="field">
-				<label for="af-to">{s.common.toDate}</label>
-				<input id="af-to" type="date" bind:value={fDateTo} />
+			<div class="actions">
+				<button type="submit" class="btn btn-primary btn-sm">{s.common.apply}</button>
+				<button type="button" class="btn btn-sm" onclick={resetFilters}>
+					{s.common.reset}
+				</button>
 			</div>
-			<div class="field">
-				<label for="af-clr">{s.register.clearedColTitle}</label>
-				<select id="af-clr" bind:value={fCleared}>
-					<option value="">{s.common.allDirections}</option>
-					<option value="uncleared">{s.reconcile.clearedStates.uncleared} (U)</option>
-					<option value="cleared">{s.reconcile.clearedStates.cleared} (C)</option>
-					<option value="reconciled">{s.reconcile.clearedStates.reconciled} (R)</option>
-				</select>
-			</div>
-			<div class="field">
-				<label for="af-q">{s.common.search}</label>
-				<input id="af-q" type="text" placeholder={s.common.searchPlaceholder} bind:value={fQuery} />
-			</div>
-		</div>
-		<div class="actions">
-			<button type="submit" class="btn btn-primary btn-sm">{s.common.apply}</button>
-			<button type="button" class="btn btn-sm" onclick={resetFilters}>
-				{s.common.reset}
-			</button>
-		</div>
-	</form>
-</section>
+		</form>
+	</section>
+{/if}
 
 <section class="card" aria-labelledby="account-txns-heading">
 	<div class="page-header" style="margin-bottom: 0.75rem;">
@@ -273,7 +321,7 @@
 		</h2>
 	</div>
 
-	{#if displayedTransactions.length === 0}
+	{#if !isAddingNew && displayedTransactions.length === 0}
 		<p class="muted">{s.accounts.noAccountTransactions}</p>
 	{:else}
 		<p
@@ -306,6 +354,30 @@
 					</tr>
 				</thead>
 				<tbody>
+					{#if isAddingNew}
+						<tr class="inline-edit-row">
+							<td colspan="7">
+								<TransactionInlineCreator
+									accounts={data.accounts}
+									categories={data.categories}
+									payees={data.payees}
+									tags={data.tags}
+									allTags={data.allTags}
+									today={data.today}
+									locale={data.locale}
+									defaultAccountId={data.account.id}
+									onSaved={async (msg, keepOpen) => {
+										noticeMsg = msg;
+										if (!keepOpen) isAddingNew = false;
+										await invalidateAll();
+									}}
+									onCancel={() => {
+										isAddingNew = false;
+									}}
+								/>
+							</td>
+						</tr>
+					{/if}
 					{#each displayedTransactions as txn (txn.id)}
 						{@const tags = uniqueTags(txn)}
 						{@const isMultiLine = txn.lines.length > 1}

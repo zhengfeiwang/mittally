@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { apiRequest } from '$lib/api';
 	import favicon from '$lib/assets/favicon.svg';
+	import { formatAccountBalance, formatAccountLabel, formatCny } from '$lib/format';
 	import { getStrings, LOCALE_COOKIE, type Locale } from '$lib/strings';
 	import '../app.css';
 	import type { LayoutData } from './$types';
@@ -51,8 +52,16 @@
 	function isCurrent(href: string): boolean {
 		const path = page.url.pathname;
 		if (href === '/') return path === '/';
+		if (href === '/accounts') return path === '/accounts';
 		return path === href || path.startsWith(`${href}/`);
 	}
+
+	let sidebarCashAccounts = $derived(data.sidebarAccounts.filter((a) => a.class === 'cash'));
+	let sidebarCreditAccounts = $derived(data.sidebarAccounts.filter((a) => a.class === 'credit'));
+	let sidebarCashTotal = $derived(sidebarCashAccounts.reduce((sum, a) => sum + a.balance, 0));
+	let sidebarCreditTotal = $derived(sidebarCreditAccounts.reduce((sum, a) => sum + a.balance, 0));
+	let cashGroupOpen = $state(true);
+	let creditGroupOpen = $state(true);
 
 	async function toggleLocale(): Promise<void> {
 		const next: Locale = data.locale === 'zh' ? 'en' : 'zh';
@@ -146,6 +155,86 @@
 						{/if}
 					</a>
 				{/each}
+
+				{#if data.sidebarAccounts.length > 0}
+					<div class="sidebar-accounts">
+						{#if sidebarCashAccounts.length > 0}
+							<button
+								type="button"
+								class="sidebar-group-header"
+								aria-expanded={cashGroupOpen}
+								onclick={() => (cashGroupOpen = !cashGroupOpen)}
+							>
+								<span>{cashGroupOpen ? '▾' : '▸'} {s.accountClasses.cash}</span>
+								<span
+									class={`num ${sidebarCashTotal > 0 ? 'positive' : sidebarCashTotal < 0 ? 'negative' : ''}`}
+								>
+									{formatCny(sidebarCashTotal)}
+								</span>
+							</button>
+							{#if cashGroupOpen}
+								<div class="sidebar-account-list">
+									{#each sidebarCashAccounts as acc (acc.id)}
+										{@const accHref = resolve('/accounts/[id]', { id: acc.id })}
+										<a
+											class="sidebar-account-link"
+											href={accHref}
+											aria-current={page.url.pathname === accHref ? 'page' : undefined}
+											title={`${acc.name} (${s.accountTypes[acc.type]})`}
+										>
+											<span class="sidebar-account-name">
+												{formatAccountLabel(acc, data.sidebarAccounts, s.accountTypes)}
+											</span>
+											<span
+												class={`sidebar-account-bal num ${acc.balance > 0 ? 'positive' : acc.balance < 0 ? 'negative' : ''}`}
+											>
+												{formatAccountBalance(acc.balance)}
+											</span>
+										</a>
+									{/each}
+								</div>
+							{/if}
+						{/if}
+
+						{#if sidebarCreditAccounts.length > 0}
+							<button
+								type="button"
+								class="sidebar-group-header"
+								aria-expanded={creditGroupOpen}
+								onclick={() => (creditGroupOpen = !creditGroupOpen)}
+							>
+								<span>{creditGroupOpen ? '▾' : '▸'} {s.accountClasses.credit}</span>
+								<span
+									class={`num ${sidebarCreditTotal > 0 ? 'positive' : sidebarCreditTotal < 0 ? 'negative' : ''}`}
+								>
+									{formatCny(sidebarCreditTotal)}
+								</span>
+							</button>
+							{#if creditGroupOpen}
+								<div class="sidebar-account-list">
+									{#each sidebarCreditAccounts as acc (acc.id)}
+										{@const accHref = resolve('/accounts/[id]', { id: acc.id })}
+										<a
+											class="sidebar-account-link"
+											href={accHref}
+											aria-current={page.url.pathname === accHref ? 'page' : undefined}
+											title={`${acc.name} (${s.accountTypes[acc.type]})`}
+										>
+											<span class="sidebar-account-name">
+												{formatAccountLabel(acc, data.sidebarAccounts, s.accountTypes)}
+											</span>
+											<span
+												class={`sidebar-account-bal num ${acc.balance > 0 ? 'positive' : acc.balance < 0 ? 'negative' : ''}`}
+											>
+												{formatAccountBalance(acc.balance)}
+											</span>
+										</a>
+									{/each}
+								</div>
+							{/if}
+						{/if}
+					</div>
+				{/if}
 			</nav>
 
 			<div class="sidebar-footer" style="flex-direction: column; gap: 0.45rem;">

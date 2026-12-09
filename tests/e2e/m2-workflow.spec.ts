@@ -32,6 +32,7 @@ test('M2 end-to-end: categories, split transaction with per-line tag, transfer, 
 
 	// 3. Record a split transaction on Visa: -300.00 = -200 Groceries + -100 Household [Moving]
 	await page.goto('/', { waitUntil: 'networkidle' });
+	await page.getByRole('button', { name: '+ Add transaction' }).click();
 	const entryForm = page.getByRole('region', { name: 'Record transaction' });
 	await entryForm.getByLabel('Account').click();
 	await entryForm.getByRole('option', { name: 'Visa', exact: true }).click();
@@ -64,6 +65,7 @@ test('M2 end-to-end: categories, split transaction with per-line tag, transfer, 
 
 	// 5. Record a 200.00 card payment transfer from Debit Card -> Visa via YNAB-style Payee transfer
 	await page.goto('/', { waitUntil: 'networkidle' });
+	await page.getByRole('button', { name: '+ Add transaction' }).click();
 	const transferEntry = page.getByRole('region', { name: 'Record transaction' });
 	await transferEntry.getByLabel('Account').click();
 	await transferEntry.getByRole('option', { name: 'Debit Card', exact: true }).click();
@@ -73,8 +75,8 @@ test('M2 end-to-end: categories, split transaction with per-line tag, transfer, 
 	await transferEntry.getByRole('button', { name: 'Record transfer' }).click();
 	await expect(page.getByText('Transfer recorded.')).toBeVisible();
 
-	// Verify balances on Accounts: Debit Card = 1,800.00, Visa = Owed ¥100.00
+	// Verify balances on Accounts: Debit Card = ¥1,800.00, Visa = -¥100.00
 	await page.goto('/accounts');
 	await expect(page.getByRole('cell', { name: '¥1,800.00' })).toBeVisible();
-	await expect(page.getByRole('cell', { name: 'Owed ¥100.00' })).toBeVisible();
+	await expect(page.getByRole('cell', { name: '-¥100.00' })).toBeVisible();
 });

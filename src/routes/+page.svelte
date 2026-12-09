@@ -4,15 +4,11 @@
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import Combobox, { type ComboboxOption } from '$lib/components/Combobox.svelte';
 	import RowContextMenu from '$lib/components/RowContextMenu.svelte';
+	import TransactionInlineCreator from '$lib/components/TransactionInlineCreator.svelte';
 	import TransactionInlineEditor from '$lib/components/TransactionInlineEditor.svelte';
-	import { formatAccountLabel, formatCny, formatSignedCny, parseFenInput } from '$lib/format';
+	import { formatAccountLabel, formatCny, formatSignedCny } from '$lib/format';
 	import { getStrings } from '$lib/strings';
-	import type {
-		ClearedState,
-		MoneyDirection,
-		TransactionsResponse,
-		TransactionView
-	} from '$lib/types';
+	import type { ClearedState, TransactionsResponse, TransactionView } from '$lib/types';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -20,58 +16,15 @@
 	let s = $derived(getStrings(data.locale));
 
 	let activeAccounts = $derived(data.accounts.filter((a) => !a.archived));
-	let cashAccounts = $derived(activeAccounts.filter((a) => a.class === 'cash'));
-	let creditAccounts = $derived(activeAccounts.filter((a) => a.class === 'credit'));
-	let activeCategories = $derived(data.categories.filter((c) => !c.archived));
-	let activePayees = $derived(data.payees.filter((p) => !p.archived));
 
-	// Entry form mode
-	let entryMode = $state<'transaction' | 'transfer'>('transaction');
-	let editingTxnId = $state<string | null>(null);
-	let editingTransferId = $state<string | null>(null);
-	let editingVersion = $state<number>(1);
-	let idempotencyKey = $state<string>(crypto.randomUUID());
-
-	// Transaction fields
-	let accountId = $state('');
-	let date = $state('');
-	let direction = $state<MoneyDirection>('out');
-	let amount = $state('');
-	let payee = $state('');
-	let transferPayeeAccountId = $state<string | null>(null);
-	let notes = $state('');
-	let categoryId = $state('');
-	let userPickedCategory = $state(false);
-	let selectedTagIds = $state<string[]>([]);
-	let pendingNewTags = $state<string[]>([]);
-	let tagDraft = $state('');
-	let markCleared = $state(false);
-
-	// Split lines state
-	interface SplitLineDraft {
-		key: string;
-		direction: MoneyDirection;
-		amount: string;
-		categoryId: string;
-		memo: string;
-		tagIds: string[];
-		newTagNames: string[];
-		tagDraft: string;
-	}
-	let isSplit = $state(false);
-	let splitLines = $state<SplitLineDraft[]>([]);
-
-	// Transfer fields
-	let fromAccountId = $state('');
-	let toAccountId = $state('');
-
-	// Form status
-	let saving = $state(false);
+	// Alerts & inline creation/editing state
 	let formError = $state<string | null>(null);
-	let fieldErrors = $state<Record<string, string>>({});
 	let savedNotice = $state<string | null>(null);
+	let isAddingNew = $state(false);
+	let inlineEditTxnId = $state<string | null>(null);
+	let ctxMenu = $state<{ txn: TransactionView; x: number; y: number } | null>(null);
 
-	// Register UI state: pagination, expanded splits + bulk selection
+	// Register UI state: pagination, expanded splits, bulk selection
 	let loadedMoreTransactions = $state<TransactionView[]>([]);
 	let currentNextCursor = $state<string | null>(null);
 	let currentHasMore = $state(false);
@@ -79,14 +32,12 @@
 	let displayedTransactions = $derived([...data.transactions, ...loadedMoreTransactions]);
 
 	let expandedTxnIds = $state<string[]>([]);
-	let inlineEditTxnId = $state<string | null>(null);
-	let ctxMenu = $state<{ txn: TransactionView; x: number; y: number } | null>(null);
 	let bulkSelectedIds = $state<string[]>([]);
 	let bulkTagId = $state('');
 	let bulkAction = $state<'add' | 'remove'>('add');
 	let bulkBusy = $state(false);
 
-	// Filter form local state (initialized from URL-backed data.filters)
+	// Filter state (collapsible)
 	let fAccountId = $state('');
 	let fCategoryId = $state('');
 	let fPayeeId = $state('');
@@ -98,16 +49,21 @@
 	let fTagMode = $state<'any' | 'all'>('any');
 	let fUntagged = $state(false);
 
-	$effect(() => {
-		if (!date && data.today) date = data.today;
-		if (data.filters.accountId && activeAccounts.some((a) => a.id === data.filters.accountId)) {
-			accountId = data.filters.accountId;
-		} else if (!accountId && activeAccounts.length > 0) {
-			accountId = activeAccounts[0].id;
-		}
-		if (!fromAccountId && activeAccounts.length > 0) fromAccountId = activeAccounts[0].id;
-		if (!toAccountId && activeAccounts.length > 1) toAccountId = activeAccounts[1].id;
+	let activeFilterCount = $derived.by(() => {
+		let count = 0;
+		if (data.filters.accountId) count++;
+		if (data.filters.categoryId) count++;
+		if (data.filters.payeeId) count++;
+		if (data.filters.direction) count++;
+		if (data.filters.dateFrom || data.filters.dateTo) count++;
+		if (data.filters.q) count++;
+		if (data.filters.untagged || data.filters.tagIds.length > 0) count++;
+		return count;
 	});
+
+	let hasActiveFilters = $derived(activeFilterCount > 0);
+	let filtersExpanded = $state<boolean | null>(null);
+	let isFiltersOpen = $derived(filtersExpanded ?? hasActiveFilters);
 
 	$effect(() => {
 		fAccountId = data.filters.accountId;
@@ -125,514 +81,33 @@
 		currentHasMore = data.hasMore;
 	});
 
-	function normalizeLocal(input: string): string {
-		return input.trim().normalize('NFC').toLowerCase();
-	}
-
-	let matchingExistingTag = $derived.by(() => {
-		const norm = normalizeLocal(tagDraft);
-		if (!norm) return null;
-		return data.tags.find((t) => normalizeLocal(t.name) === norm) ?? null;
-	});
-
-	// Live remaining unassigned amount for split editor (SPL-02)
-	let splitRemainingFen = $derived.by(() => {
-		if (!isSplit) return 0;
-		const totalRaw = parseFenInput(amount);
-		if (totalRaw === null || totalRaw <= 0) return null;
-		const signedTotal = direction === 'out' ? -totalRaw : totalRaw;
-		let sum = 0;
-		for (const line of splitLines) {
-			const val = parseFenInput(line.amount);
-			if (val === null || val <= 0) continue;
-			sum += line.direction === 'out' ? -val : val;
-		}
-		return signedTotal - sum;
-	});
-
-	function handlePayeeInput(): void {
-		// PAY-03: Prefill last-used category on single-line entries without overwriting chosen category.
-		if (isSplit || userPickedCategory || transferPayeeAccountId) return;
-		const norm = normalizeLocal(payee);
-		if (!norm) return;
-		const matched = activePayees.find((p) => normalizeLocal(p.name) === norm);
-		if (matched?.lastCategoryId) {
-			const stillActive = activeCategories.some((c) => c.id === matched.lastCategoryId);
-			if (stillActive) categoryId = matched.lastCategoryId;
-		}
-	}
-
-	let accountComboboxOptions = $derived.by<ComboboxOption[]>(() => [
-		...cashAccounts.map((acc) => ({
-			value: acc.id,
-			label: formatAccountLabel(acc, data.accounts, s.accountTypes),
-			sublabel: acc.notes ?? undefined,
-			group: s.accountClasses.cash,
-			keywords: `${acc.name} ${s.accountTypes[acc.type]} ${acc.notes ?? ''}`
-		})),
-		...creditAccounts.map((acc) => ({
-			value: acc.id,
-			label: formatAccountLabel(acc, data.accounts, s.accountTypes),
-			sublabel: acc.notes ?? undefined,
-			group: s.accountClasses.credit,
-			keywords: `${acc.name} ${s.accountTypes[acc.type]} ${acc.notes ?? ''}`
-		}))
-	]);
-
-	let allAccountFilterOptions = $derived.by<ComboboxOption[]>(() =>
+	let allAccountFilterOptions = $derived<ComboboxOption[]>(
 		data.accounts.map((acc) => ({
 			value: acc.id,
-			label: formatAccountLabel(acc, data.accounts, s.accountTypes),
-			sublabel: acc.notes ?? undefined,
-			group: s.accountClasses[acc.class],
-			keywords: `${acc.name} ${s.accountTypes[acc.type]} ${acc.notes ?? ''}`
+			label: `${formatAccountLabel(acc, data.accounts, s.accountTypes)}${acc.archived ? ` (${s.common.archived})` : ''}`,
+			group: acc.class === 'cash' ? s.accountClasses.cash : s.accountClasses.credit
 		}))
 	);
 
-	let categoryComboboxOptions = $derived.by<ComboboxOption[]>(() =>
-		activeCategories.map((cat) => ({
-			value: cat.id,
-			label: cat.name
-		}))
-	);
-
-	let filterCategoryOptions = $derived.by<ComboboxOption[]>(() => [
+	let filterCategoryOptions = $derived<ComboboxOption[]>([
 		{ value: 'uncategorized', label: s.common.uncategorized },
-		...data.categories.map((cat) => ({
-			value: cat.id,
-			label: cat.name
+		...data.categories.map((c) => ({
+			value: c.id,
+			label: `${c.name}${c.archived ? ` (${s.common.archived})` : ''}`
 		}))
 	]);
 
-	let filterPayeeOptions = $derived.by<ComboboxOption[]>(() =>
+	let filterPayeeOptions = $derived<ComboboxOption[]>(
 		data.payees.map((p) => ({
 			value: p.id,
-			label: p.name
+			label: `${p.name}${p.archived ? ` (${s.common.archived})` : ''}`
 		}))
 	);
-
-	let payeeComboboxOptions = $derived.by<ComboboxOption[]>(() => {
-		const opts: ComboboxOption[] = [];
-		for (const p of activePayees) {
-			opts.push({
-				value: `payee:${p.id}`,
-				label: p.name,
-				sublabel: p.lastCategoryName ?? undefined,
-				group: s.register.payeeGroupPayees
-			});
-		}
-		if (!editingTxnId && activeAccounts.length >= 2) {
-			for (const acc of activeAccounts) {
-				if (acc.id === accountId) continue;
-				const label = formatAccountLabel(acc, data.accounts, s.accountTypes);
-				opts.push({
-					value: `transfer:${acc.id}`,
-					label: s.register.payeeTransferPrefix(label),
-					badge: s.transactionKinds.transfer,
-					group: s.register.payeeGroupTransfers,
-					keywords: `${acc.name} ${s.accountTypes[acc.type]} transfer 转账`
-				});
-			}
-		}
-		return opts;
-	});
-
-	let selectedPayeeComboboxValue = $derived.by(() => {
-		if (transferPayeeAccountId) return `transfer:${transferPayeeAccountId}`;
-		const norm = normalizeLocal(payee);
-		if (!norm) return '';
-		const matched = activePayees.find((p) => normalizeLocal(p.name) === norm);
-		return matched ? `payee:${matched.id}` : '';
-	});
-
-	function handlePayeeOptionSelect(opt: ComboboxOption | null): void {
-		if (!opt) {
-			transferPayeeAccountId = null;
-			payee = '';
-			return;
-		}
-		if (opt.value.startsWith('transfer:')) {
-			transferPayeeAccountId = opt.value.slice('transfer:'.length);
-			payee = '';
-			isSplit = false;
-			splitLines = [];
-			categoryId = '';
-			return;
-		}
-		if (opt.value.startsWith('payee:')) {
-			transferPayeeAccountId = null;
-			payee = opt.label;
-			handlePayeeInput();
-		}
-	}
-
-	function handlePayeeTextChange(nextText: string): void {
-		transferPayeeAccountId = null;
-		payee = nextText;
-		handlePayeeInput();
-	}
-
-	function toggleSplitMode(): void {
-		if (!isSplit) {
-			isSplit = true;
-			splitLines = [
-				{
-					key: crypto.randomUUID(),
-					direction,
-					amount: amount || '',
-					categoryId,
-					memo: '',
-					tagIds: [...selectedTagIds],
-					newTagNames: [...pendingNewTags],
-					tagDraft: ''
-				},
-				{
-					key: crypto.randomUUID(),
-					direction,
-					amount: '',
-					categoryId: '',
-					memo: '',
-					tagIds: [],
-					newTagNames: [],
-					tagDraft: ''
-				}
-			];
-		} else {
-			isSplit = false;
-			if (splitLines.length > 0) {
-				categoryId = splitLines[0].categoryId;
-				selectedTagIds = [...splitLines[0].tagIds];
-				pendingNewTags = [...splitLines[0].newTagNames];
-			}
-			splitLines = [];
-		}
-	}
-
-	function addSplitLine(): void {
-		splitLines = [
-			...splitLines,
-			{
-				key: crypto.randomUUID(),
-				direction,
-				amount: '',
-				categoryId: '',
-				memo: '',
-				tagIds: [],
-				newTagNames: [],
-				tagDraft: ''
-			}
-		];
-	}
-
-	function removeSplitLine(key: string): void {
-		if (splitLines.length <= 2) return;
-		splitLines = splitLines.filter((l) => l.key !== key);
-	}
-
-	function toggleSplitLineTag(lineKey: string, tagId: string): void {
-		splitLines = splitLines.map((l) => {
-			if (l.key !== lineKey) return l;
-			const exists = l.tagIds.includes(tagId);
-			return {
-				...l,
-				tagIds: exists ? l.tagIds.filter((id) => id !== tagId) : [...l.tagIds, tagId]
-			};
-		});
-	}
-
-	function addSplitLineDraftTag(lineKey: string): void {
-		splitLines = splitLines.map((l) => {
-			if (l.key !== lineKey) return l;
-			const trimmed = l.tagDraft.trim();
-			if (!trimmed) return l;
-			const norm = normalizeLocal(trimmed);
-			const existing = data.tags.find((t) => normalizeLocal(t.name) === norm);
-			if (existing) {
-				return {
-					...l,
-					tagIds: l.tagIds.includes(existing.id) ? l.tagIds : [...l.tagIds, existing.id],
-					tagDraft: ''
-				};
-			}
-			const alreadyNew = l.newTagNames.some((n) => normalizeLocal(n) === norm);
-			return {
-				...l,
-				newTagNames: alreadyNew ? l.newTagNames : [...l.newTagNames, trimmed],
-				tagDraft: ''
-			};
-		});
-	}
-
-	function removeSplitLineNewTag(lineKey: string, name: string): void {
-		splitLines = splitLines.map((l) =>
-			l.key === lineKey ? { ...l, newTagNames: l.newTagNames.filter((n) => n !== name) } : l
-		);
-	}
-
-	function toggleExistingTag(id: string): void {
-		if (selectedTagIds.includes(id)) {
-			selectedTagIds = selectedTagIds.filter((item) => item !== id);
-		} else {
-			selectedTagIds = [...selectedTagIds, id];
-		}
-	}
-
-	function addTagFromDraft(): void {
-		const trimmed = tagDraft.trim();
-		if (!trimmed) return;
-		const existing = matchingExistingTag;
-		if (existing) {
-			if (!selectedTagIds.includes(existing.id)) {
-				selectedTagIds = [...selectedTagIds, existing.id];
-			}
-		} else {
-			const norm = normalizeLocal(trimmed);
-			if (!pendingNewTags.some((name) => normalizeLocal(name) === norm)) {
-				pendingNewTags = [...pendingNewTags, trimmed];
-			}
-		}
-		tagDraft = '';
-	}
-
-	function removePendingTag(name: string): void {
-		pendingNewTags = pendingNewTags.filter((item) => item !== name);
-	}
-
-	function handleTagKeydown(event: KeyboardEvent): void {
-		if (event.key === 'Enter') {
-			event.preventDefault();
-			addTagFromDraft();
-		}
-	}
-
-	function resetForm(): void {
-		editingTxnId = null;
-		editingTransferId = null;
-		editingVersion = 1;
-		idempotencyKey = crypto.randomUUID();
-		amount = '';
-		payee = '';
-		transferPayeeAccountId = null;
-		notes = '';
-		categoryId = '';
-		userPickedCategory = false;
-		selectedTagIds = [];
-		pendingNewTags = [];
-		tagDraft = '';
-		markCleared = false;
-		isSplit = false;
-		splitLines = [];
-		formError = null;
-		fieldErrors = {};
-	}
-
-	async function handleSubmit(event: SubmitEvent): Promise<void> {
-		event.preventDefault();
-		if (saving) return;
-
-		if (tagDraft.trim()) addTagFromDraft();
-
-		saving = true;
-		formError = null;
-		fieldErrors = {};
-		savedNotice = null;
-
-		try {
-			if (entryMode === 'transfer') {
-				const payload = {
-					fromAccountId,
-					toAccountId,
-					date,
-					amount,
-					notes,
-					tagIds: selectedTagIds,
-					newTagNames: pendingNewTags
-				};
-				if (editingTransferId) {
-					await apiRequest(`/api/transfers/${editingTransferId}`, {
-						method: 'PATCH',
-						headers: { 'If-Version': String(editingVersion) },
-						body: payload
-					});
-					resetForm();
-					savedNotice = s.register.updatedNotice;
-				} else {
-					await apiRequest('/api/transfers', {
-						method: 'POST',
-						headers: { 'Idempotency-Key': idempotencyKey },
-						body: { ...payload, cleared: markCleared ? 'cleared' : 'uncleared' }
-					});
-					resetForm();
-					savedNotice = s.register.transferSavedNotice;
-				}
-			} else if (transferPayeeAccountId && !editingTxnId) {
-				const transferFrom = direction === 'out' ? accountId : transferPayeeAccountId;
-				const transferTo = direction === 'out' ? transferPayeeAccountId : accountId;
-				await apiRequest('/api/transfers', {
-					method: 'POST',
-					headers: { 'Idempotency-Key': idempotencyKey },
-					body: {
-						fromAccountId: transferFrom,
-						toAccountId: transferTo,
-						date,
-						amount,
-						notes,
-						tagIds: selectedTagIds,
-						newTagNames: pendingNewTags,
-						cleared: markCleared ? 'cleared' : 'uncleared'
-					}
-				});
-				resetForm();
-				savedNotice = s.register.transferSavedNotice;
-			} else {
-				const payload = isSplit
-					? {
-							accountId,
-							date,
-							direction,
-							amount,
-							payee,
-							notes,
-							lines: splitLines.map((l) => ({
-								direction: l.direction,
-								amount: l.amount,
-								categoryId: l.categoryId || null,
-								memo: l.memo || null,
-								tagIds: l.tagIds,
-								newTagNames: l.newTagNames
-							}))
-						}
-					: {
-							accountId,
-							date,
-							direction,
-							amount,
-							payee,
-							notes,
-							categoryId: categoryId || null,
-							tagIds: selectedTagIds,
-							newTagNames: pendingNewTags
-						};
-
-				if (editingTxnId) {
-					await apiRequest(`/api/transactions/${editingTxnId}`, {
-						method: 'PATCH',
-						headers: { 'If-Version': String(editingVersion) },
-						body: payload
-					});
-					resetForm();
-					savedNotice = s.register.updatedNotice;
-				} else {
-					await apiRequest('/api/transactions', {
-						method: 'POST',
-						headers: { 'Idempotency-Key': idempotencyKey },
-						body: { ...payload, cleared: markCleared ? 'cleared' : 'uncleared' }
-					});
-					resetForm();
-					savedNotice = s.register.savedNotice;
-				}
-			}
-
-			await invalidateAll();
-		} catch (err) {
-			if (err instanceof ApiClientError && err.code === 'RECONCILED_CONFIRMATION_REQUIRED') {
-				if (confirm(err.message)) {
-					try {
-						if (entryMode === 'transfer' && editingTransferId) {
-							await apiRequest(`/api/transfers/${editingTransferId}`, {
-								method: 'PATCH',
-								headers: { 'If-Version': String(editingVersion) },
-								body: {
-									fromAccountId,
-									toAccountId,
-									date,
-									amount,
-									notes,
-									tagIds: selectedTagIds,
-									newTagNames: pendingNewTags,
-									confirmReconciled: true
-								}
-							});
-						} else if (editingTxnId) {
-							const retryPayload = isSplit
-								? {
-										accountId,
-										date,
-										direction,
-										amount,
-										payee,
-										notes,
-										lines: splitLines.map((l) => ({
-											direction: l.direction,
-											amount: l.amount,
-											categoryId: l.categoryId || null,
-											memo: l.memo || null,
-											tagIds: l.tagIds,
-											newTagNames: l.newTagNames
-										})),
-										confirmReconciled: true
-									}
-								: {
-										accountId,
-										date,
-										direction,
-										amount,
-										payee,
-										notes,
-										categoryId: categoryId || null,
-										tagIds: selectedTagIds,
-										newTagNames: pendingNewTags,
-										confirmReconciled: true
-									};
-							await apiRequest(`/api/transactions/${editingTxnId}`, {
-								method: 'PATCH',
-								headers: { 'If-Version': String(editingVersion) },
-								body: retryPayload
-							});
-						}
-						resetForm();
-						savedNotice = s.register.updatedNotice;
-						await invalidateAll();
-					} catch (retryErr) {
-						formError =
-							retryErr instanceof ApiClientError ? retryErr.message : s.common.genericError;
-					}
-				}
-			} else if (err instanceof ApiClientError) {
-				formError = err.message;
-				fieldErrors = err.fieldErrors;
-			} else {
-				formError = s.common.genericError;
-			}
-		} finally {
-			saving = false;
-		}
-	}
-
-	async function toggleCleared(txn: TransactionView): Promise<void> {
-		if (txn.kind === 'opening_balance') return;
-		const next: ClearedState = txn.cleared === 'uncleared' ? 'cleared' : 'uncleared';
-		if (
-			txn.cleared === 'reconciled' &&
-			!confirm('Revert this reconciled entry back to Uncleared?')
-		) {
-			return;
-		}
-		formError = null;
-		try {
-			await apiRequest(`/api/transactions/${txn.id}/cleared`, {
-				method: 'PATCH',
-				body: { cleared: next }
-			});
-			await invalidateAll();
-		} catch (err) {
-			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
-		}
-	}
 
 	async function loadMore(): Promise<void> {
 		if (!currentNextCursor || loadingMore) return;
 		loadingMore = true;
+		formError = null;
 		try {
 			const pairs: [string, string][] = [
 				['limit', '50'],
@@ -660,8 +135,31 @@
 			loadedMoreTransactions = [...loadedMoreTransactions, ...res.transactions];
 			currentNextCursor = res.nextCursor;
 			currentHasMore = res.hasMore;
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		} finally {
 			loadingMore = false;
+		}
+	}
+
+	async function toggleCleared(txn: TransactionView): Promise<void> {
+		if (txn.kind === 'opening_balance') return;
+		const next: ClearedState = txn.cleared === 'uncleared' ? 'cleared' : 'uncleared';
+		if (
+			txn.cleared === 'reconciled' &&
+			!confirm('Revert this reconciled entry back to Uncleared?')
+		) {
+			return;
+		}
+		formError = null;
+		try {
+			await apiRequest(`/api/transactions/${txn.id}/cleared`, {
+				method: 'PATCH',
+				body: { cleared: next }
+			});
+			await invalidateAll();
+		} catch (err) {
+			formError = err instanceof ApiClientError ? err.message : s.common.genericError;
 		}
 	}
 
@@ -678,6 +176,7 @@
 		try {
 			await apiRequest(baseUrl, { method: 'DELETE' });
 			bulkSelectedIds = bulkSelectedIds.filter((id) => id !== txn.id);
+			if (inlineEditTxnId === txn.id) inlineEditTxnId = null;
 			savedNotice = s.register.deletedNotice;
 			await invalidateAll();
 		} catch (err) {
@@ -686,6 +185,7 @@
 					try {
 						await apiRequest(`${baseUrl}?confirmReconciled=true`, { method: 'DELETE' });
 						bulkSelectedIds = bulkSelectedIds.filter((id) => id !== txn.id);
+						if (inlineEditTxnId === txn.id) inlineEditTxnId = null;
 						savedNotice = s.register.deletedNotice;
 						await invalidateAll();
 					} catch (retryErr) {
@@ -760,20 +260,6 @@
 		void goto(target);
 	}
 
-	let hasActiveFilters = $derived(
-		Boolean(
-			data.filters.accountId ||
-			data.filters.categoryId ||
-			data.filters.payeeId ||
-			data.filters.direction ||
-			data.filters.dateFrom ||
-			data.filters.dateTo ||
-			data.filters.q ||
-			data.filters.untagged ||
-			data.filters.tagIds.length > 0
-		)
-	);
-
 	function uniqueTags(txn: TransactionView) {
 		const list: { id: string; name: string }[] = [];
 		for (const line of txn.lines) {
@@ -789,614 +275,196 @@
 
 <div class="page-header">
 	<h1>{s.register.title}</h1>
+	{#if activeAccounts.length > 0}
+		<div class="tag-row">
+			<button
+				type="button"
+				class="btn"
+				aria-expanded={isFiltersOpen}
+				onclick={() => (filtersExpanded = !isFiltersOpen)}
+			>
+				{activeFilterCount > 0
+					? s.register.activeFiltersCount(activeFilterCount)
+					: s.register.filtersToggle}
+			</button>
+			<button
+				type="button"
+				class={isAddingNew ? 'btn' : 'btn btn-primary'}
+				aria-expanded={isAddingNew}
+				onclick={() => {
+					isAddingNew = !isAddingNew;
+					if (isAddingNew) inlineEditTxnId = null;
+				}}
+			>
+				{isAddingNew ? s.common.cancel : `+ ${s.register.addTransactionButton}`}
+			</button>
+		</div>
+	{/if}
 </div>
 
-<section class="card" aria-labelledby="new-entry-heading">
-	<div class="page-header" style="margin-bottom: 0.75rem;">
-		<h2 id="new-entry-heading" style="margin: 0;">
-			{#if editingTxnId}
-				{s.register.editEntryTitle}
-			{:else if editingTransferId}
-				{s.register.editTransferTitle}
-			{:else if entryMode === 'transfer'}
-				{s.register.newTransferTitle}
-			{:else}
-				{s.register.newEntryTitle}
-			{/if}
-		</h2>
-
-		{#if !editingTxnId && !editingTransferId && activeAccounts.length > 0}
-			<div class="segmented" style="width: 240px;" role="radiogroup" aria-label="Entry type">
-				<label>
-					<input type="radio" name="entryMode" value="transaction" bind:group={entryMode} />
-					<span>{s.register.modeTransaction}</span>
-				</label>
-				<label>
-					<input type="radio" name="entryMode" value="transfer" bind:group={entryMode} />
-					<span>{s.register.modeTransfer}</span>
-				</label>
-			</div>
-		{/if}
-	</div>
-
-	{#if activeAccounts.length === 0}
+{#if activeAccounts.length === 0}
+	<section class="card">
 		<p class="muted">{s.register.noAccountsPrompt}</p>
 		<div class="actions">
 			<a class="btn btn-primary" href={resolve('/accounts')}>{s.register.goToAccounts}</a>
 		</div>
-	{:else if entryMode === 'transfer' && activeAccounts.length < 2}
-		<p class="muted">{s.register.needTwoAccountsPrompt}</p>
-	{:else}
-		{#if formError}
-			<div class="alert alert-error" role="alert">{formError}</div>
-		{/if}
-		{#if savedNotice}
-			<div class="alert alert-success" role="status">{savedNotice}</div>
-		{/if}
+	</section>
+{/if}
 
-		<form onsubmit={handleSubmit} novalidate>
-			{#if entryMode === 'transfer'}
-				<div class="form-grid">
-					<div class="field">
-						<label for="trf-from">{s.register.fromAccount}</label>
-						<Combobox
-							id="trf-from"
-							options={accountComboboxOptions}
-							value={fromAccountId}
-							placeholder={s.register.selectAccount}
-							noMatchesLabel={s.register.comboboxNoMatches}
-							ariaInvalid={Boolean(fieldErrors.fromAccountId)}
-							onSelect={(opt) => {
-								if (opt) fromAccountId = opt.value;
-							}}
-						/>
-						{#if fieldErrors.fromAccountId}
-							<p class="field-error">{fieldErrors.fromAccountId}</p>
-						{/if}
-					</div>
+{#if formError}
+	<div class="alert alert-error" role="alert">{formError}</div>
+{/if}
+{#if savedNotice}
+	<div class="alert alert-success" role="status">{savedNotice}</div>
+{/if}
 
-					<div class="field">
-						<label for="trf-to">{s.register.toAccount}</label>
-						<Combobox
-							id="trf-to"
-							options={accountComboboxOptions}
-							value={toAccountId}
-							placeholder={s.register.selectAccount}
-							noMatchesLabel={s.register.comboboxNoMatches}
-							ariaInvalid={Boolean(fieldErrors.toAccountId)}
-							onSelect={(opt) => {
-								if (opt) toAccountId = opt.value;
-							}}
-						/>
-						{#if fieldErrors.toAccountId}
-							<p class="field-error">{fieldErrors.toAccountId}</p>
-						{/if}
-					</div>
-
-					<div class="field">
-						<label for="trf-date">{s.common.date}</label>
-						<input
-							id="trf-date"
-							type="date"
-							bind:value={date}
-							aria-invalid={fieldErrors.date ? 'true' : undefined}
-						/>
-						{#if fieldErrors.date}
-							<p class="field-error">{fieldErrors.date}</p>
-						{/if}
-					</div>
-
-					<div class="field">
-						<label for="trf-amount">{s.common.amount}</label>
-						<input
-							id="trf-amount"
-							type="text"
-							inputmode="decimal"
-							placeholder={s.register.amountPlaceholder}
-							bind:value={amount}
-							aria-invalid={fieldErrors.amount ? 'true' : undefined}
-						/>
-						{#if fieldErrors.amount}
-							<p class="field-error">{fieldErrors.amount}</p>
-						{/if}
-					</div>
-
-					<div class="field field-full">
-						<label for="trf-notes">{s.common.notes}</label>
-						<input id="trf-notes" type="text" bind:value={notes} />
-					</div>
-				</div>
-			{:else}
-				<div class="form-grid">
-					<div class="field">
-						<label for="txn-account">{s.common.account}</label>
-						<Combobox
-							id="txn-account"
-							options={accountComboboxOptions}
-							value={accountId}
-							placeholder={s.register.selectAccount}
-							noMatchesLabel={s.register.comboboxNoMatches}
-							ariaInvalid={Boolean(fieldErrors.accountId)}
-							onSelect={(opt) => {
-								if (opt) {
-									accountId = opt.value;
-									if (transferPayeeAccountId === opt.value) {
-										transferPayeeAccountId = null;
-									}
-								}
-							}}
-						/>
-						{#if fieldErrors.accountId}
-							<p class="field-error">{fieldErrors.accountId}</p>
-						{/if}
-					</div>
-
-					<div class="field">
-						<label for="txn-date">{s.common.date}</label>
-						<input
-							id="txn-date"
-							type="date"
-							bind:value={date}
-							aria-invalid={fieldErrors.date ? 'true' : undefined}
-						/>
-						{#if fieldErrors.date}
-							<p class="field-error">{fieldErrors.date}</p>
-						{/if}
-					</div>
-
-					<div class="field">
-						<span class="field-label" id="direction-label">{s.common.direction}</span>
-						<div class="segmented" role="radiogroup" aria-labelledby="direction-label">
-							<label>
-								<input type="radio" name="direction" value="out" bind:group={direction} />
-								<span>{s.common.moneyOut}</span>
-							</label>
-							<label>
-								<input type="radio" name="direction" value="in" bind:group={direction} />
-								<span>{s.common.moneyIn}</span>
-							</label>
-						</div>
-					</div>
-
-					<div class="field">
-						<label for="txn-amount">{s.common.amount}</label>
-						<input
-							id="txn-amount"
-							type="text"
-							inputmode="decimal"
-							placeholder={s.register.amountPlaceholder}
-							bind:value={amount}
-							aria-invalid={fieldErrors.amount ? 'true' : undefined}
-						/>
-						{#if fieldErrors.amount}
-							<p class="field-error">{fieldErrors.amount}</p>
-						{/if}
-					</div>
-
-					<div class="field">
-						<label for="txn-payee">{s.common.payee}</label>
-						<Combobox
-							id="txn-payee"
-							options={payeeComboboxOptions}
-							value={selectedPayeeComboboxValue}
-							text={payee}
-							creatable={true}
-							clearable={true}
-							placeholder={s.register.payeePlaceholder}
-							noMatchesLabel={s.register.comboboxNoMatches}
-							createLabel={s.register.payeeCreateOption}
-							ariaInvalid={Boolean(fieldErrors.payee)}
-							onSelect={handlePayeeOptionSelect}
-							onCreate={handlePayeeTextChange}
-							onTextChange={handlePayeeTextChange}
-						/>
-						{#if fieldErrors.payee}
-							<p class="field-error">{fieldErrors.payee}</p>
-						{/if}
-					</div>
-
-					{#if !isSplit}
-						<div class="field">
-							<label for="txn-category">{s.common.category}</label>
-							{#if transferPayeeAccountId}
-								<input
-									id="txn-category"
-									type="text"
-									disabled
-									value={s.register.transferCategoryNotApplicable}
-								/>
-							{:else}
-								<Combobox
-									id="txn-category"
-									options={categoryComboboxOptions}
-									value={categoryId}
-									emptyLabel={s.common.uncategorized}
-									noMatchesLabel={s.register.comboboxNoMatches}
-									clearable={true}
-									onSelect={(opt) => {
-										categoryId = opt?.value ?? '';
-										userPickedCategory = Boolean(categoryId);
-									}}
-								/>
-							{/if}
-						</div>
-					{/if}
-
-					<div class="field">
-						<label for="txn-notes">{s.common.notes}</label>
-						<input
-							id="txn-notes"
-							type="text"
-							placeholder={s.register.notesPlaceholder}
-							bind:value={notes}
-						/>
-					</div>
+<!-- Collapsible Filters -->
+{#if isFiltersOpen}
+	<section class="card" aria-labelledby="filters-heading">
+		<h2 id="filters-heading">{s.register.filtersHeading}</h2>
+		<form onsubmit={applyFilters}>
+			<div class="form-grid">
+				<div class="field">
+					<label for="f-account">{s.common.account}</label>
+					<Combobox
+						id="f-account"
+						options={allAccountFilterOptions}
+						value={fAccountId}
+						emptyLabel={s.common.allAccounts}
+						noMatchesLabel={s.register.comboboxNoMatches}
+						clearable={true}
+						onSelect={(opt) => {
+							fAccountId = opt?.value ?? '';
+						}}
+					/>
 				</div>
 
-				{#if !transferPayeeAccountId}
-					<div style="margin-top: 0.75rem;">
-						<button type="button" class="btn btn-sm" onclick={toggleSplitMode}>
-							{isSplit ? s.register.singleLineToggle : s.register.splitToggle}
-						</button>
-					</div>
-				{/if}
-			{/if}
-
-			{#if entryMode === 'transaction' && isSplit}
-				<div style="margin-top: 0.85rem; display: flex; flex-direction: column; gap: 0.65rem;">
-					<div class="scope-bar">
-						<strong>{s.register.remainingUnassigned}:</strong>
-						<span class="num">
-							{splitRemainingFen === null ? s.common.none : formatSignedCny(splitRemainingFen)}
-						</span>
-					</div>
-					{#if fieldErrors.lines}
-						<p class="field-error">{fieldErrors.lines}</p>
-					{/if}
-
-					{#each splitLines as line, idx (line.key)}
-						<div class="card" style="padding: 0.75rem; background: var(--surface-muted);">
-							<div class="form-grid">
-								<div class="field">
-									<label for={`line-amt-${line.key}`}>Line {idx + 1} {s.common.amount}</label>
-									<input
-										id={`line-amt-${line.key}`}
-										type="text"
-										inputmode="decimal"
-										placeholder="0.00"
-										bind:value={line.amount}
-									/>
-								</div>
-								<div class="field">
-									<label for={`line-cat-${line.key}`}>{s.common.category}</label>
-									<Combobox
-										id={`line-cat-${line.key}`}
-										options={categoryComboboxOptions}
-										value={line.categoryId}
-										emptyLabel={s.common.uncategorized}
-										noMatchesLabel={s.register.comboboxNoMatches}
-										clearable={true}
-										onSelect={(opt) => {
-											line.categoryId = opt?.value ?? '';
-										}}
-									/>
-								</div>
-								<div class="field">
-									<label for={`line-memo-${line.key}`}>{s.common.memo}</label>
-									<input id={`line-memo-${line.key}`} type="text" bind:value={line.memo} />
-								</div>
-							</div>
-
-							<div class="field" style="margin-top: 0.5rem;">
-								<span class="field-label">Line {idx + 1} {s.common.tags}</span>
-								<div class="tag-row">
-									{#each data.tags as tag (tag.id)}
-										{@const on = line.tagIds.includes(tag.id)}
-										<button
-											type="button"
-											class={`tag-pill ${on ? 'tag-pill-selected' : 'tag-pill-muted'}`}
-											onclick={() => toggleSplitLineTag(line.key, tag.id)}
-										>
-											{tag.name}
-										</button>
-									{/each}
-									{#each line.newTagNames as name (name)}
-										<span class="tag-pill tag-pill-selected">
-											{name}
-											<button
-												type="button"
-												aria-label={`Remove ${name}`}
-												onclick={() => removeSplitLineNewTag(line.key, name)}
-											>
-												×
-											</button>
-										</span>
-									{/each}
-								</div>
-								<div class="tag-input-row" style="margin-top: 0.35rem;">
-									<input
-										type="text"
-										aria-label={`Line ${idx + 1} new tag`}
-										placeholder="Add tag to this line"
-										bind:value={line.tagDraft}
-									/>
-									<button
-										type="button"
-										class="btn btn-sm"
-										onclick={() => addSplitLineDraftTag(line.key)}
-									>
-										{s.register.addTagButton}
-									</button>
-									{#if splitLines.length > 2}
-										<button
-											type="button"
-											class="btn btn-sm"
-											onclick={() => removeSplitLine(line.key)}
-										>
-											{s.register.removeLineButton}
-										</button>
-									{/if}
-								</div>
-							</div>
-						</div>
-					{/each}
-
-					<div>
-						<button type="button" class="btn btn-sm" onclick={addSplitLine}>
-							{s.register.addLineButton}
-						</button>
-					</div>
+				<div class="field">
+					<label for="f-category">{s.common.category}</label>
+					<Combobox
+						id="f-category"
+						options={filterCategoryOptions}
+						value={fCategoryId}
+						emptyLabel={s.common.allCategories}
+						noMatchesLabel={s.register.comboboxNoMatches}
+						clearable={true}
+						onSelect={(opt) => {
+							fCategoryId = opt?.value ?? '';
+						}}
+					/>
 				</div>
-			{:else}
-				<!-- Single-line or Transfer tags -->
-				<div class="field field-full" style="margin-top: 0.85rem;">
-					<label for="txn-tag-input">{s.register.tagsLabel}</label>
 
-					{#if selectedTagIds.length > 0 || pendingNewTags.length > 0}
-						<div class="tag-row" aria-label="Selected tags">
-							{#each selectedTagIds as id (id)}
-								{@const tag = data.allTags.find((t) => t.id === id)}
-								{#if tag}
-									<span class="tag-pill tag-pill-selected">
-										{tag.name}
-										<button
-											type="button"
-											aria-label={`Remove ${tag.name}`}
-											onclick={() => toggleExistingTag(id)}
-										>
-											×
-										</button>
-									</span>
-								{/if}
-							{/each}
-							{#each pendingNewTags as name (name)}
-								<span class="tag-pill tag-pill-selected">
-									{name}
-									<button
-										type="button"
-										aria-label={`Remove ${name}`}
-										onclick={() => removePendingTag(name)}
-									>
-										×
-									</button>
-								</span>
-							{/each}
-						</div>
-					{/if}
+				<div class="field">
+					<label for="f-payee">{s.common.payee}</label>
+					<Combobox
+						id="f-payee"
+						options={filterPayeeOptions}
+						value={fPayeeId}
+						emptyLabel={s.common.allPayees}
+						noMatchesLabel={s.register.comboboxNoMatches}
+						clearable={true}
+						onSelect={(opt) => {
+							fPayeeId = opt?.value ?? '';
+						}}
+					/>
+				</div>
 
-					<div class="tag-input-row">
-						<input
-							id="txn-tag-input"
-							type="text"
-							placeholder={s.register.tagInputPlaceholder}
-							bind:value={tagDraft}
-							onkeydown={handleTagKeydown}
-							aria-invalid={fieldErrors.tags ? 'true' : undefined}
-						/>
-						<button type="button" class="btn" onclick={addTagFromDraft}>
-							{s.register.addTagButton}
-						</button>
+				<div class="field">
+					<label for="f-direction">{s.common.direction}</label>
+					<select id="f-direction" bind:value={fDirection}>
+						<option value="">{s.common.allDirections}</option>
+						<option value="out">{s.common.moneyOut}</option>
+						<option value="in">{s.common.moneyIn}</option>
+					</select>
+				</div>
+
+				<div class="field">
+					<label for="f-from">{s.common.fromDate}</label>
+					<input id="f-from" type="date" bind:value={fDateFrom} />
+				</div>
+
+				<div class="field">
+					<label for="f-to">{s.common.toDate}</label>
+					<input id="f-to" type="date" bind:value={fDateTo} />
+				</div>
+
+				<div class="field">
+					<label for="f-query">{s.common.search}</label>
+					<input
+						id="f-query"
+						type="text"
+						placeholder={s.common.searchPlaceholder}
+						bind:value={fQuery}
+					/>
+				</div>
+			</div>
+
+			{#if data.allTags.length > 0}
+				<div class="field" style="margin-top: 0.75rem;">
+					<span class="field-label">{s.common.tags}</span>
+					<div class="tag-row">
+						{#each data.allTags as tag (tag.id)}
+							{@const on = !fUntagged && fTagIds.includes(tag.id)}
+							<button
+								type="button"
+								class={`tag-pill ${on ? 'tag-pill-selected' : 'tag-pill-muted'}`}
+								onclick={() => toggleFilterTag(tag.id)}
+							>
+								{tag.name}
+							</button>
+						{/each}
 					</div>
-
-					{#if matchingExistingTag}
-						<p class="field-hint">{s.register.selectExistingTagHint(matchingExistingTag.name)}</p>
-					{/if}
-					{#if fieldErrors.tags}
-						<p class="field-error">{fieldErrors.tags}</p>
-					{/if}
-
-					{#if data.tags.length > 0}
-						<div class="tag-row" aria-label="Existing tags">
-							{#each data.tags as tag (tag.id)}
-								{@const selected = selectedTagIds.includes(tag.id)}
-								<button
-									type="button"
-									class={`tag-pill ${selected ? 'tag-pill-selected' : 'tag-pill-muted'}`}
-									aria-pressed={selected}
-									onclick={() => toggleExistingTag(tag.id)}
-								>
-									{tag.name}
-								</button>
-							{/each}
-						</div>
-					{/if}
+					<div class="tag-row" style="margin-top: 0.4rem;">
+						<label
+							style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;"
+						>
+							<input
+								type="radio"
+								name="fTagMode"
+								value="any"
+								disabled={fUntagged}
+								bind:group={fTagMode}
+							/>
+							<span>{s.register.tagModeAny}</span>
+						</label>
+						<label
+							style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;"
+						>
+							<input
+								type="radio"
+								name="fTagMode"
+								value="all"
+								disabled={fUntagged}
+								bind:group={fTagMode}
+							/>
+							<span>{s.register.tagModeAll}</span>
+						</label>
+						<label
+							style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;"
+						>
+							<input
+								type="checkbox"
+								checked={fUntagged}
+								onchange={(e) => {
+									fUntagged = (e.currentTarget as HTMLInputElement).checked;
+									if (fUntagged) fTagIds = [];
+								}}
+							/>
+							<span>{s.register.untaggedOnly}</span>
+						</label>
+					</div>
 				</div>
 			{/if}
 
 			<div class="actions">
-				<button
-					type="submit"
-					class="btn btn-primary"
-					disabled={saving || (isSplit && splitRemainingFen !== 0)}
-				>
-					{#if saving}
-						{s.common.saving}
-					{:else if editingTxnId}
-						{s.register.updateButton}
-					{:else if editingTransferId}
-						{s.register.updateTransferButton}
-					{:else if entryMode === 'transfer' || transferPayeeAccountId}
-						{s.register.saveTransferButton}
-					{:else}
-						{s.register.saveButton}
-					{/if}
-				</button>
-				{#if !editingTxnId && !editingTransferId}
-					<label
-						style="display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; font-size: 0.875rem; color: var(--text-secondary); user-select: none;"
-					>
-						<input type="checkbox" bind:checked={markCleared} />
-						<span class="status-pill status-c">C</span>
-						<span>{s.register.markClearedLabel}</span>
-					</label>
-				{/if}
-				{#if editingTxnId || editingTransferId}
-					<button type="button" class="btn" onclick={resetForm}>{s.common.cancel}</button>
+				<button type="submit" class="btn btn-primary btn-sm">{s.common.apply}</button>
+				{#if hasActiveFilters}
+					<a class="btn btn-sm" href={resolve('/')}>{s.common.reset}</a>
 				{/if}
 			</div>
 		</form>
-	{/if}
-</section>
-
-<!-- Filters -->
-<section class="card" aria-labelledby="filters-heading">
-	<h2 id="filters-heading">{s.register.filtersHeading}</h2>
-	<form onsubmit={applyFilters}>
-		<div class="form-grid">
-			<div class="field">
-				<label for="f-account">{s.common.account}</label>
-				<Combobox
-					id="f-account"
-					options={allAccountFilterOptions}
-					value={fAccountId}
-					emptyLabel={s.common.allAccounts}
-					noMatchesLabel={s.register.comboboxNoMatches}
-					clearable={true}
-					onSelect={(opt) => {
-						fAccountId = opt?.value ?? '';
-					}}
-				/>
-			</div>
-
-			<div class="field">
-				<label for="f-category">{s.common.category}</label>
-				<Combobox
-					id="f-category"
-					options={filterCategoryOptions}
-					value={fCategoryId}
-					emptyLabel={s.common.allCategories}
-					noMatchesLabel={s.register.comboboxNoMatches}
-					clearable={true}
-					onSelect={(opt) => {
-						fCategoryId = opt?.value ?? '';
-					}}
-				/>
-			</div>
-
-			<div class="field">
-				<label for="f-payee">{s.common.payee}</label>
-				<Combobox
-					id="f-payee"
-					options={filterPayeeOptions}
-					value={fPayeeId}
-					emptyLabel={s.common.allPayees}
-					noMatchesLabel={s.register.comboboxNoMatches}
-					clearable={true}
-					onSelect={(opt) => {
-						fPayeeId = opt?.value ?? '';
-					}}
-				/>
-			</div>
-
-			<div class="field">
-				<label for="f-direction">{s.common.direction}</label>
-				<select id="f-direction" bind:value={fDirection}>
-					<option value="">{s.common.allDirections}</option>
-					<option value="out">{s.common.moneyOut}</option>
-					<option value="in">{s.common.moneyIn}</option>
-				</select>
-			</div>
-
-			<div class="field">
-				<label for="f-from">{s.common.fromDate}</label>
-				<input id="f-from" type="date" bind:value={fDateFrom} />
-			</div>
-
-			<div class="field">
-				<label for="f-to">{s.common.toDate}</label>
-				<input id="f-to" type="date" bind:value={fDateTo} />
-			</div>
-
-			<div class="field">
-				<label for="f-query">{s.common.search}</label>
-				<input
-					id="f-query"
-					type="text"
-					placeholder={s.common.searchPlaceholder}
-					bind:value={fQuery}
-				/>
-			</div>
-		</div>
-
-		{#if data.allTags.length > 0}
-			<div class="field" style="margin-top: 0.75rem;">
-				<span class="field-label">{s.common.tags}</span>
-				<div class="tag-row">
-					{#each data.allTags as tag (tag.id)}
-						{@const on = !fUntagged && fTagIds.includes(tag.id)}
-						<button
-							type="button"
-							class={`tag-pill ${on ? 'tag-pill-selected' : 'tag-pill-muted'}`}
-							onclick={() => toggleFilterTag(tag.id)}
-						>
-							{tag.name}
-						</button>
-					{/each}
-				</div>
-				<div class="tag-row" style="margin-top: 0.4rem;">
-					<label style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;">
-						<input
-							type="radio"
-							name="fTagMode"
-							value="any"
-							disabled={fUntagged}
-							bind:group={fTagMode}
-						/>
-						<span>{s.register.tagModeAny}</span>
-					</label>
-					<label style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;">
-						<input
-							type="radio"
-							name="fTagMode"
-							value="all"
-							disabled={fUntagged}
-							bind:group={fTagMode}
-						/>
-						<span>{s.register.tagModeAll}</span>
-					</label>
-					<label style="display: inline-flex; gap: 0.35rem; align-items: center; font-weight: 500;">
-						<input
-							type="checkbox"
-							checked={fUntagged}
-							onchange={(e) => {
-								fUntagged = (e.currentTarget as HTMLInputElement).checked;
-								if (fUntagged) fTagIds = [];
-							}}
-						/>
-						<span>{s.register.untaggedOnly}</span>
-					</label>
-				</div>
-			</div>
-		{/if}
-
-		<div class="actions">
-			<button type="submit" class="btn btn-primary btn-sm">{s.common.apply}</button>
-			{#if hasActiveFilters}
-				<a class="btn btn-sm" href={resolve('/')}>{s.common.reset}</a>
-			{/if}
-		</div>
-	</form>
-</section>
+	</section>
+{/if}
 
 <section class="card" aria-labelledby="activity-summary-heading">
 	<h2 id="activity-summary-heading">{s.register.activityHeading}</h2>
@@ -1453,7 +521,7 @@
 		{/if}
 	</div>
 
-	{#if displayedTransactions.length === 0 && data.upcomingSchedules.length === 0}
+	{#if !isAddingNew && displayedTransactions.length === 0 && data.upcomingSchedules.length === 0}
 		<p class="muted">{s.register.empty}</p>
 	{:else}
 		{#if data.upcomingSchedules.length > 0}
@@ -1496,6 +564,31 @@
 					</tr>
 				</thead>
 				<tbody>
+					{#if isAddingNew}
+						<tr class="inline-edit-row">
+							<td colspan="9">
+								<TransactionInlineCreator
+									accounts={data.accounts}
+									categories={data.categories}
+									payees={data.payees}
+									tags={data.tags}
+									allTags={data.allTags}
+									today={data.today}
+									locale={data.locale}
+									defaultAccountId={data.filters.accountId || ''}
+									onSaved={async (msg, keepOpen) => {
+										savedNotice = msg;
+										if (!keepOpen) isAddingNew = false;
+										await invalidateAll();
+									}}
+									onCancel={() => {
+										isAddingNew = false;
+									}}
+								/>
+							</td>
+						</tr>
+					{/if}
+
 					{#each data.upcomingSchedules as occ (`up-${occ.scheduleId}-${occ.occurrenceIndex}`)}
 						<tr class="scheduled-row">
 							<td></td>
@@ -1522,6 +615,7 @@
 							</td>
 						</tr>
 					{/each}
+
 					{#each displayedTransactions as txn (txn.id)}
 						{@const tags = uniqueTags(txn)}
 						{@const isMultiLine = txn.lines.length > 1}
@@ -1617,28 +711,14 @@
 								{formatSignedCny(txn.amount)}
 							</td>
 							<td>
-								{#if txn.kind === 'ordinary'}
+								{#if txn.kind === 'ordinary' || (txn.kind === 'transfer' && txn.transferId)}
 									<div class="tag-row">
 										<button
 											type="button"
 											class="btn btn-sm"
 											onclick={() => {
 												inlineEditTxnId = inlineEditTxnId === txn.id ? null : txn.id;
-											}}
-										>
-											{inlineEditTxnId === txn.id ? s.common.cancel : s.common.edit}
-										</button>
-										<button type="button" class="btn btn-sm" onclick={() => handleDelete(txn)}>
-											{s.common.delete}
-										</button>
-									</div>
-								{:else if txn.kind === 'transfer' && txn.transferId}
-									<div class="tag-row">
-										<button
-											type="button"
-											class="btn btn-sm"
-											onclick={() => {
-												inlineEditTxnId = inlineEditTxnId === txn.id ? null : txn.id;
+												if (inlineEditTxnId) isAddingNew = false;
 											}}
 										>
 											{inlineEditTxnId === txn.id ? s.common.cancel : s.common.edit}
@@ -1724,6 +804,7 @@
 	y={ctxMenu?.y ?? 0}
 	locale={data.locale}
 	onEdit={(t) => {
+		isAddingNew = false;
 		inlineEditTxnId = t.id;
 	}}
 	onToggleCleared={(t) => toggleCleared(t)}

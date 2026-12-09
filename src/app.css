@@ -231,6 +231,84 @@ input[type='checkbox'] {
 	font-weight: 700;
 }
 
+/* Sidebar YNAB-style accounts list */
+.sidebar-accounts {
+	margin-top: 0.65rem;
+	padding-top: 0.65rem;
+	border-top: 1px solid var(--border);
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+}
+
+.sidebar-group-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem;
+	width: 100%;
+	padding: 0.3rem 0.5rem;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-muted);
+	font-size: 0.74rem;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	cursor: pointer;
+	text-align: left;
+}
+
+.sidebar-group-header:hover {
+	background: rgba(15, 23, 42, 0.04);
+	color: var(--text-secondary);
+}
+
+.sidebar-account-list {
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+	margin-bottom: 0.35rem;
+}
+
+.nav-links a.sidebar-account-link {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem;
+	padding: 0.38rem 0.6rem;
+	font-size: 0.83rem;
+	border-radius: 8px;
+}
+
+.sidebar-account-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+.sidebar-account-bal {
+	font-size: 0.78rem;
+	color: var(--text-muted);
+	flex-shrink: 0;
+}
+
+.sidebar-account-bal.positive {
+	color: var(--positive);
+}
+
+.sidebar-account-bal.negative {
+	color: var(--negative);
+}
+
+.nav-links
+	a.sidebar-account-link[aria-current='page']
+	.sidebar-account-bal:not(.positive):not(.negative) {
+	color: var(--accent);
+}
+
 .sidebar-footer {
 	padding-top: 0.75rem;
 	border-top: 1px solid var(--border);

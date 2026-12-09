@@ -16,6 +16,7 @@ test('M3 end-to-end: reconcile account with adjustment, inspect Reports, and dri
 
 	// 2. Record a -200.00 purchase on Reconcile Bank
 	await page.goto('/', { waitUntil: 'networkidle' });
+	await page.getByRole('button', { name: '+ Add transaction' }).click();
 	const entryForm = page.getByRole('region', { name: 'Record transaction' });
 	await entryForm.getByLabel('Account').click();
 	await entryForm.getByRole('option', { name: 'Reconcile Bank', exact: true }).click();

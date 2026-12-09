@@ -12,7 +12,7 @@ export const en = {
 		languageToggleLabel: 'Switch language'
 	},
 	nav: {
-		register: 'Register',
+		register: 'All Transactions',
 		accounts: 'Accounts',
 		tags: 'Tags',
 		payees: 'Payees',
@@ -120,7 +120,7 @@ export const en = {
 		noAccountTransactions: 'No transactions in this account yet.'
 	},
 	register: {
-		title: 'Register',
+		title: 'All Transactions',
 		newEntryTitle: 'Record transaction',
 		editEntryTitle: 'Edit transaction',
 		newTransferTitle: 'Record transfer',
@@ -152,6 +152,11 @@ export const en = {
 		removeLineButton: 'Remove',
 		remainingUnassigned: 'Remaining unassigned',
 		saveButton: 'Record transaction',
+		saveAndAddAnother: 'Save & add another',
+		addTransactionButton: 'Add transaction',
+		filtersToggle: 'Filters',
+		activeFiltersCount: (n: number) => `Filters (${n})`,
+		selectAccountRequired: 'Please select an account',
 		updateButton: 'Save changes',
 		saveTransferButton: 'Record transfer',
 		updateTransferButton: 'Save transfer',

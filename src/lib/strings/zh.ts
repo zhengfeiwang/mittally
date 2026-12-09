@@ -12,7 +12,7 @@ export const zh: Strings = {
 		languageToggleLabel: '切换语言'
 	},
 	nav: {
-		register: '记账',
+		register: '全部交易',
 		accounts: '账户',
 		tags: '标签',
 		payees: '收付款方',
@@ -120,7 +120,7 @@ export const zh: Strings = {
 		noAccountTransactions: '该账户下暂无交易记录。'
 	},
 	register: {
-		title: '记账',
+		title: '全部交易',
 		newEntryTitle: '记一笔',
 		editEntryTitle: '编辑交易',
 		newTransferTitle: '记一笔转账',
@@ -152,6 +152,11 @@ export const zh: Strings = {
 		removeLineButton: '移除',
 		remainingUnassigned: '待分配余额',
 		saveButton: '保存交易',
+		saveAndAddAnother: '保存并继续记一笔',
+		addTransactionButton: '记一笔',
+		filtersToggle: '筛选',
+		activeFiltersCount: (n: number) => `筛选 (${n})`,
+		selectAccountRequired: '请先选择一个账户',
 		updateButton: '保存修改',
 		saveTransferButton: '保存转账',
 		updateTransferButton: '保存转账修改',

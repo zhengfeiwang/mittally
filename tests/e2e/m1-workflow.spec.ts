@@ -20,14 +20,19 @@ test('M1 end-to-end: create account, record purchase & refund with inline tag, v
 	await expect(page.getByRole('cell', { name: 'Main Debit' })).toBeVisible();
 	await expect(page.getByRole('cell', { name: '¥500.00' }).first()).toBeVisible();
 
-	// 3. Go to Register and record a purchase of 100.00 with an inline tag "Trip2026"
-	await page.getByRole('link', { name: 'Register' }).click();
+	// 3. Click Main Debit in the sidebar to open its account register and record a purchase of 100.00
+	await page
+		.getByRole('link', { name: /Main Debit/ })
+		.first()
+		.click();
+	await expect(page.getByRole('heading', { name: 'Main Debit' })).toBeVisible();
+	await page.getByRole('button', { name: '+ Add transaction' }).click();
 	const entryForm = page.getByRole('region', { name: 'Record transaction' });
 	await entryForm.getByLabel('Amount (CNY)').fill('100.00');
 	await entryForm.getByLabel('Payee').fill('Hotel');
 	await entryForm.getByRole('textbox', { name: 'Tags' }).fill('Trip2026');
 	await entryForm.getByRole('button', { name: 'Add tag' }).click();
-	await entryForm.getByRole('button', { name: 'Record transaction' }).click();
+	await entryForm.getByRole('button', { name: 'Save & add another' }).click();
 
 	await expect(page.getByRole('cell', { name: 'Hotel', exact: true })).toBeVisible();
 	await expect(page.getByRole('cell', { name: '-¥100.00' })).toBeVisible();
