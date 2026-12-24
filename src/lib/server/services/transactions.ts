@@ -69,8 +69,45 @@ export interface TransactionFilter {
 	dateTo?: string;
 	/** Cursor pagination: page size (optional; returns all when omitted). */
 	limit?: number;
-	/** Cursor encoded as `${date}|${id}` from a previous page's `nextCursor`. */
+	/** Opaque pagination cursor from a previous page's `nextCursor`. */
 	cursor?: string;
+}
+
+interface TransactionCursor {
+	d: string;
+	pn: string | null;
+	c: string;
+	id: string;
+}
+
+function encodeTransactionCursor(header: TransactionHeaderRow): string {
+	const payload: TransactionCursor = {
+		d: header.date,
+		pn: header.payee_name_normalized,
+		c: header.created_at,
+		id: header.id
+	};
+	return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function decodeTransactionCursor(raw: string): TransactionCursor {
+	try {
+		const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as unknown;
+		if (
+			parsed &&
+			typeof parsed === 'object' &&
+			typeof (parsed as TransactionCursor).d === 'string' &&
+			((parsed as TransactionCursor).pn === null ||
+				typeof (parsed as TransactionCursor).pn === 'string') &&
+			typeof (parsed as TransactionCursor).c === 'string' &&
+			typeof (parsed as TransactionCursor).id === 'string'
+		) {
+			return parsed as TransactionCursor;
+		}
+	} catch {
+		// Fall through to validation error.
+	}
+	throw new AppError('VALIDATION', 'Invalid pagination cursor');
 }
 
 interface TransactionHeaderRow {
@@ -84,10 +121,12 @@ interface TransactionHeaderRow {
 	kind: TransactionKind;
 	payee_id: string | null;
 	payee_name: string | null;
+	payee_name_normalized: string | null;
 	notes: string | null;
 	cleared: ClearedState;
 	transfer_id: string | null;
 	version: number;
+	created_at: string;
 }
 
 interface LineRow {
@@ -119,10 +158,12 @@ const SELECT_TRANSACTION_HEADERS = `
 		t.kind,
 		t.payee_id,
 		p.name AS payee_name,
+		p.name_normalized AS payee_name_normalized,
 		t.notes,
 		t.cleared,
 		t.transfer_id,
-		t.version
+		t.version,
+		t.created_at
 	FROM transactions t
 	JOIN accounts a ON a.id = t.account_id
 	LEFT JOIN payees p ON p.id = t.payee_id
@@ -827,14 +868,34 @@ export async function listTransactions(
 	const pageConditions = [...txnConditions];
 	const pageParams = [...txnParams];
 	if (filter.cursor) {
-		const sep = filter.cursor.indexOf('|');
-		if (sep === -1) {
-			throw new AppError('VALIDATION', 'Invalid pagination cursor');
+		const { d, pn, c, id } = decodeTransactionCursor(filter.cursor);
+		if (pn !== null) {
+			pageConditions.push(
+				`(
+					t.date < ?
+					OR (t.date = ? AND (
+						p.name_normalized IS NULL
+						OR p.name_normalized > ?
+						OR (p.name_normalized = ? AND (
+							t.created_at < ?
+							OR (t.created_at = ? AND t.id < ?)
+						))
+					))
+				)`
+			);
+			pageParams.push(d, d, pn, pn, c, c, id);
+		} else {
+			pageConditions.push(
+				`(
+					t.date < ?
+					OR (t.date = ? AND p.name_normalized IS NULL AND (
+						t.created_at < ?
+						OR (t.created_at = ? AND t.id < ?)
+					))
+				)`
+			);
+			pageParams.push(d, d, c, c, id);
 		}
-		const cursorDate = filter.cursor.slice(0, sep);
-		const cursorId = filter.cursor.slice(sep + 1);
-		pageConditions.push('(t.date < ? OR (t.date = ? AND t.id < ?))');
-		pageParams.push(cursorDate, cursorDate, cursorId);
 	}
 	const pageWhere = pageConditions.length > 0 ? `WHERE ${pageConditions.join(' AND ')}` : '';
 	const limit =
@@ -842,26 +903,33 @@ export async function listTransactions(
 			? Math.min(filter.limit, 200)
 			: null;
 
+	const orderBy = `ORDER BY
+		t.date DESC,
+		CASE WHEN p.name_normalized IS NULL THEN 1 ELSE 0 END ASC,
+		COALESCE(p.name_normalized, '') ASC,
+		t.created_at DESC,
+		t.id DESC`;
+
 	const headers =
 		limit !== null
 			? await db.query<TransactionHeaderRow>(
 					`${SELECT_TRANSACTION_HEADERS}
 					 ${pageWhere}
-					 ORDER BY t.date DESC, t.id DESC
+					 ${orderBy}
 					 LIMIT ?`,
 					[...pageParams, limit + 1]
 				)
 			: await db.query<TransactionHeaderRow>(
 					`${SELECT_TRANSACTION_HEADERS}
 					 ${pageWhere}
-					 ORDER BY t.date DESC, t.id DESC`,
+					 ${orderBy}`,
 					pageParams
 				);
 
 	const hasMore = limit !== null && headers.length > limit;
 	const pageHeaders = hasMore ? headers.slice(0, limit) : headers;
 	const lastHeader = pageHeaders[pageHeaders.length - 1];
-	const nextCursor = hasMore && lastHeader ? `${lastHeader.date}|${lastHeader.id}` : null;
+	const nextCursor = hasMore && lastHeader ? encodeTransactionCursor(lastHeader) : null;
 
 	const transactions = await hydrateTransactions(db, pageHeaders);
 

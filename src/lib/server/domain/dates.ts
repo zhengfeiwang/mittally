@@ -1,3 +1,7 @@
+import { todayShanghai } from '../../dates.ts';
+
+export { todayShanghai };
+
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MONTH_PATTERN = /^(\d{4})-(\d{2})$/;
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -17,17 +21,6 @@ export function isValidDate(date: string): boolean {
 	const month = Number(match[2]);
 	const day = Number(match[3]);
 	return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
-}
-
-const shanghaiFormatter = new Intl.DateTimeFormat('en-CA', {
-	timeZone: 'Asia/Shanghai',
-	year: 'numeric',
-	month: '2-digit',
-	day: '2-digit'
-});
-
-export function todayShanghai(now: Date = new Date()): string {
-	return shanghaiFormatter.format(now);
 }
 
 export function isFutureDate(date: string, now: Date = new Date()): boolean {

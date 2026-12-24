@@ -573,7 +573,6 @@
 									payees={data.payees}
 									tags={data.tags}
 									allTags={data.allTags}
-									today={data.today}
 									locale={data.locale}
 									defaultAccountId={data.filters.accountId || ''}
 									onSaved={async (msg, keepOpen) => {

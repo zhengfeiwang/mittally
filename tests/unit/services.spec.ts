@@ -290,4 +290,124 @@ describe('transactions and tags services (M1 core workflow)', () => {
 		expect(second.tag.id).toBe(first.tag.id);
 		expect(second.tag.name).toBe('Vacation');
 	});
+
+	it('orders transactions deterministically by date DESC, payee ASC (nulls last), created_at DESC and paginates consistently', async () => {
+		const wallet = await createAccount(
+			db,
+			{
+				name: 'Wallet',
+				class: 'cash',
+				type: 'wallet',
+				openingBalance: '1000.00',
+				openingDate: '2026-09-10'
+			},
+			new Date('2026-09-10T01:00:00Z')
+		);
+
+		// Same date (2026-09-15), mixed payees, duplicate payee, special chars, and null payees
+		const zPayee = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-15',
+				direction: 'out',
+				amount: '10.00',
+				payee: 'Zebra | Cafe'
+			},
+			new Date('2026-09-15T01:00:00Z')
+		);
+		const noPayeeOld = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-15',
+				direction: 'out',
+				amount: '20.00'
+			},
+			new Date('2026-09-15T02:00:00Z')
+		);
+		const bPayeeOld = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-15',
+				direction: 'out',
+				amount: '30.00',
+				payee: 'bakery'
+			},
+			new Date('2026-09-15T03:00:00Z')
+		);
+		const aPayee = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-15',
+				direction: 'out',
+				amount: '40.00',
+				payee: 'Apple Store'
+			},
+			new Date('2026-09-15T04:00:00Z')
+		);
+		const bPayeeNew = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-15',
+				direction: 'out',
+				amount: '50.00',
+				payee: 'Bakery'
+			},
+			new Date('2026-09-15T05:00:00Z')
+		);
+		const noPayeeNew = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-15',
+				direction: 'out',
+				amount: '60.00'
+			},
+			new Date('2026-09-15T06:00:00Z')
+		);
+		const newerDate = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-16',
+				direction: 'out',
+				amount: '70.00',
+				payee: 'Zzz'
+			},
+			new Date('2026-09-16T01:00:00Z')
+		);
+
+		const all = await listTransactions(db);
+		const expectedIds = [
+			newerDate.id,
+			aPayee.id,
+			bPayeeNew.id,
+			bPayeeOld.id,
+			zPayee.id,
+			noPayeeNew.id,
+			noPayeeOld.id,
+			// opening balance on 2026-09-10
+			all.transactions[all.transactions.length - 1].id
+		];
+		expect(all.transactions.map((t) => t.id)).toEqual(expectedIds);
+
+		// Paginate with limit=2 and verify exact order and zero duplicates/gaps
+		const pagedIds: string[] = [];
+		let cursor: string | undefined;
+		for (;;) {
+			const page = await listTransactions(db, { limit: 2, cursor });
+			pagedIds.push(...page.transactions.map((t) => t.id));
+			if (!page.hasMore) break;
+			cursor = page.nextCursor ?? undefined;
+		}
+		expect(pagedIds).toEqual(expectedIds);
+
+		await expect(listTransactions(db, { limit: 2, cursor: 'not-a-valid-cursor' })).rejects.toThrow(
+			AppError
+		);
+	});
 });

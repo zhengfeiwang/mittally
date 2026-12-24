@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ApiClientError, apiRequest } from '$lib/api';
 	import Combobox, { type ComboboxOption } from '$lib/components/Combobox.svelte';
+	import { todayShanghai } from '$lib/dates';
 	import { formatAccountLabel, formatSignedCny, parseFenInput } from '$lib/format';
 	import { getStrings, type Locale } from '$lib/strings';
 	import type {
@@ -17,7 +18,6 @@
 		payees: PayeeSummary[];
 		tags: TagRef[];
 		allTags: TagRef[];
-		today: string;
 		locale: Locale;
 		defaultAccountId?: string;
 		onSaved: (notice: string, keepOpen: boolean) => void;
@@ -30,7 +30,6 @@
 		payees,
 		tags,
 		allTags,
-		today,
 		locale,
 		defaultAccountId = '',
 		onSaved,
@@ -61,6 +60,7 @@
 
 	let accountId = $state('');
 	let date = $state('');
+	let userEditedDate = $state(false);
 	let direction = $state<MoneyDirection>('out');
 	let amount = $state('');
 	let payee = $state('');
@@ -87,7 +87,7 @@
 	$effect(() => {
 		if (initialized) return;
 		initialized = true;
-		date = today;
+		date = todayShanghai();
 		if (defaultAccountId && activeAccounts.some((a) => a.id === defaultAccountId)) {
 			accountId = defaultAccountId;
 			fromAccountId = defaultAccountId;
@@ -98,6 +98,22 @@
 			fromAccountId = activeAccounts[0]?.id ?? '';
 			toAccountId = activeAccounts[1]?.id ?? '';
 		}
+	});
+
+	$effect(() => {
+		const syncTodayIfUntouched = () => {
+			if (document.visibilityState === 'hidden' || userEditedDate) return;
+			const currentToday = todayShanghai();
+			if (date !== currentToday) {
+				date = currentToday;
+			}
+		};
+		document.addEventListener('visibilitychange', syncTodayIfUntouched);
+		window.addEventListener('focus', syncTodayIfUntouched);
+		return () => {
+			document.removeEventListener('visibilitychange', syncTodayIfUntouched);
+			window.removeEventListener('focus', syncTodayIfUntouched);
+		};
 	});
 
 	let accountOptions = $derived<ComboboxOption[]>([
@@ -338,6 +354,9 @@
 
 	function resetForAnother(): void {
 		idempotencyKey = crypto.randomUUID();
+		if (!userEditedDate) {
+			date = todayShanghai();
+		}
 		amount = '';
 		payee = '';
 		transferPayeeAccountId = null;
@@ -545,7 +564,12 @@
 
 				<div class="field">
 					<label for="new-tr-date">{s.common.date}</label>
-					<input id="new-tr-date" type="date" bind:value={date} />
+					<input
+						id="new-tr-date"
+						type="date"
+						bind:value={date}
+						oninput={() => (userEditedDate = true)}
+					/>
 					{#if fieldErrors.date}
 						<p class="field-error">{fieldErrors.date}</p>
 					{/if}
@@ -599,6 +623,7 @@
 						id="new-txn-date"
 						type="date"
 						bind:value={date}
+						oninput={() => (userEditedDate = true)}
 						aria-invalid={fieldErrors.date ? 'true' : undefined}
 					/>
 					{#if fieldErrors.date}
