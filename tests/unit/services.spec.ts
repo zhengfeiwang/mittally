@@ -5,6 +5,7 @@ import type { DbClient } from '$lib/server/db/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '$lib/server/db/connection';
 import { createAccount, listAccounts, updateAccount } from '$lib/server/services/accounts';
+import { createCategory } from '$lib/server/services/categories';
 import { AppError } from '$lib/server/services/errors';
 import { findOrCreateTag, listTags } from '$lib/server/services/tags';
 import {
@@ -291,7 +292,7 @@ describe('transactions and tags services (M1 core workflow)', () => {
 		expect(second.tag.name).toBe('Vacation');
 	});
 
-	it('orders transactions deterministically by date DESC, payee ASC (nulls last), created_at DESC and paginates consistently', async () => {
+	it('orders transactions deterministically by date DESC, payee ASC, category ASC (nulls last), created_at DESC and paginates consistently', async () => {
 		const wallet = await createAccount(
 			db,
 			{
@@ -303,8 +304,10 @@ describe('transactions and tags services (M1 core workflow)', () => {
 			},
 			new Date('2026-09-10T01:00:00Z')
 		);
+		const catFood = await createCategory(db, 'Food', NOW);
+		const catDrinks = await createCategory(db, 'Drinks', NOW);
 
-		// Same date (2026-09-15), mixed payees, duplicate payee, special chars, and null payees
+		// Same date (2026-09-15), mixed payees, same payee with different/null categories, special chars, and null payees
 		const zPayee = await createTransaction(
 			db,
 			{
@@ -312,11 +315,12 @@ describe('transactions and tags services (M1 core workflow)', () => {
 				date: '2026-09-15',
 				direction: 'out',
 				amount: '10.00',
-				payee: 'Zebra | Cafe'
+				payee: 'Zebra | Cafe',
+				categoryId: catFood.id
 			},
 			new Date('2026-09-15T01:00:00Z')
 		);
-		const noPayeeOld = await createTransaction(
+		const noPayeeUncat = await createTransaction(
 			db,
 			{
 				accountId: wallet.id,
@@ -326,14 +330,26 @@ describe('transactions and tags services (M1 core workflow)', () => {
 			},
 			new Date('2026-09-15T02:00:00Z')
 		);
-		const bPayeeOld = await createTransaction(
+		const bPayeeUncat = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-15',
+				direction: 'out',
+				amount: '25.00',
+				payee: 'bakery'
+			},
+			new Date('2026-09-15T07:00:00Z')
+		);
+		const bPayeeFoodOld = await createTransaction(
 			db,
 			{
 				accountId: wallet.id,
 				date: '2026-09-15',
 				direction: 'out',
 				amount: '30.00',
-				payee: 'bakery'
+				payee: 'bakery',
+				categoryId: catFood.id
 			},
 			new Date('2026-09-15T03:00:00Z')
 		);
@@ -348,24 +364,38 @@ describe('transactions and tags services (M1 core workflow)', () => {
 			},
 			new Date('2026-09-15T04:00:00Z')
 		);
-		const bPayeeNew = await createTransaction(
+		const bPayeeFoodNew = await createTransaction(
 			db,
 			{
 				accountId: wallet.id,
 				date: '2026-09-15',
 				direction: 'out',
 				amount: '50.00',
-				payee: 'Bakery'
+				payee: 'Bakery',
+				categoryId: catFood.id
 			},
 			new Date('2026-09-15T05:00:00Z')
 		);
-		const noPayeeNew = await createTransaction(
+		const bPayeeDrinks = await createTransaction(
 			db,
 			{
 				accountId: wallet.id,
 				date: '2026-09-15',
 				direction: 'out',
-				amount: '60.00'
+				amount: '55.00',
+				payee: 'Bakery',
+				categoryId: catDrinks.id
+			},
+			new Date('2026-09-15T02:30:00Z')
+		);
+		const noPayeeFood = await createTransaction(
+			db,
+			{
+				accountId: wallet.id,
+				date: '2026-09-15',
+				direction: 'out',
+				amount: '60.00',
+				categoryId: catFood.id
 			},
 			new Date('2026-09-15T06:00:00Z')
 		);
@@ -385,11 +415,13 @@ describe('transactions and tags services (M1 core workflow)', () => {
 		const expectedIds = [
 			newerDate.id,
 			aPayee.id,
-			bPayeeNew.id,
-			bPayeeOld.id,
+			bPayeeDrinks.id,
+			bPayeeFoodNew.id,
+			bPayeeFoodOld.id,
+			bPayeeUncat.id,
 			zPayee.id,
-			noPayeeNew.id,
-			noPayeeOld.id,
+			noPayeeFood.id,
+			noPayeeUncat.id,
 			// opening balance on 2026-09-10
 			all.transactions[all.transactions.length - 1].id
 		];

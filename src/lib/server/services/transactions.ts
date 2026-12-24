@@ -76,6 +76,7 @@ export interface TransactionFilter {
 interface TransactionCursor {
 	d: string;
 	pn: string | null;
+	cn: string | null;
 	c: string;
 	id: string;
 }
@@ -84,6 +85,7 @@ function encodeTransactionCursor(header: TransactionHeaderRow): string {
 	const payload: TransactionCursor = {
 		d: header.date,
 		pn: header.payee_name_normalized,
+		cn: header.category_name_normalized,
 		c: header.created_at,
 		id: header.id
 	};
@@ -99,6 +101,8 @@ function decodeTransactionCursor(raw: string): TransactionCursor {
 			typeof (parsed as TransactionCursor).d === 'string' &&
 			((parsed as TransactionCursor).pn === null ||
 				typeof (parsed as TransactionCursor).pn === 'string') &&
+			((parsed as TransactionCursor).cn === null ||
+				typeof (parsed as TransactionCursor).cn === 'string') &&
 			typeof (parsed as TransactionCursor).c === 'string' &&
 			typeof (parsed as TransactionCursor).id === 'string'
 		) {
@@ -122,6 +126,7 @@ interface TransactionHeaderRow {
 	payee_id: string | null;
 	payee_name: string | null;
 	payee_name_normalized: string | null;
+	category_name_normalized: string | null;
 	notes: string | null;
 	cleared: ClearedState;
 	transfer_id: string | null;
@@ -159,6 +164,7 @@ const SELECT_TRANSACTION_HEADERS = `
 		t.payee_id,
 		p.name AS payee_name,
 		p.name_normalized AS payee_name_normalized,
+		c0.name_normalized AS category_name_normalized,
 		t.notes,
 		t.cleared,
 		t.transfer_id,
@@ -167,6 +173,8 @@ const SELECT_TRANSACTION_HEADERS = `
 	FROM transactions t
 	JOIN accounts a ON a.id = t.account_id
 	LEFT JOIN payees p ON p.id = t.payee_id
+	LEFT JOIN transaction_lines l0 ON l0.transaction_id = t.id AND l0.position = 0
+	LEFT JOIN categories c0 ON c0.id = l0.category_id
 `;
 
 async function hydrateTransactions(
@@ -868,34 +876,26 @@ export async function listTransactions(
 	const pageConditions = [...txnConditions];
 	const pageParams = [...txnParams];
 	if (filter.cursor) {
-		const { d, pn, c, id } = decodeTransactionCursor(filter.cursor);
-		if (pn !== null) {
-			pageConditions.push(
-				`(
-					t.date < ?
-					OR (t.date = ? AND (
-						p.name_normalized IS NULL
-						OR p.name_normalized > ?
-						OR (p.name_normalized = ? AND (
-							t.created_at < ?
-							OR (t.created_at = ? AND t.id < ?)
-						))
-					))
-				)`
-			);
-			pageParams.push(d, d, pn, pn, c, c, id);
-		} else {
-			pageConditions.push(
-				`(
-					t.date < ?
-					OR (t.date = ? AND p.name_normalized IS NULL AND (
-						t.created_at < ?
-						OR (t.created_at = ? AND t.id < ?)
-					))
-				)`
-			);
-			pageParams.push(d, d, c, c, id);
-		}
+		const { d, pn, cn, c, id } = decodeTransactionCursor(filter.cursor);
+		const afterTimeSql = '(t.created_at < ? OR (t.created_at = ? AND t.id < ?))';
+		const afterTimeParams: unknown[] = [c, c, id];
+
+		const afterCatSql =
+			cn !== null
+				? `(c0.name_normalized IS NULL OR c0.name_normalized > ? OR (c0.name_normalized = ? AND ${afterTimeSql}))`
+				: `(c0.name_normalized IS NULL AND ${afterTimeSql})`;
+		const afterCatParams: unknown[] =
+			cn !== null ? [cn, cn, ...afterTimeParams] : [...afterTimeParams];
+
+		const afterPayeeSql =
+			pn !== null
+				? `(p.name_normalized IS NULL OR p.name_normalized > ? OR (p.name_normalized = ? AND ${afterCatSql}))`
+				: `(p.name_normalized IS NULL AND ${afterCatSql})`;
+		const afterPayeeParams: unknown[] =
+			pn !== null ? [pn, pn, ...afterCatParams] : [...afterCatParams];
+
+		pageConditions.push(`(t.date < ? OR (t.date = ? AND ${afterPayeeSql}))`);
+		pageParams.push(d, d, ...afterPayeeParams);
 	}
 	const pageWhere = pageConditions.length > 0 ? `WHERE ${pageConditions.join(' AND ')}` : '';
 	const limit =
@@ -907,6 +907,8 @@ export async function listTransactions(
 		t.date DESC,
 		CASE WHEN p.name_normalized IS NULL THEN 1 ELSE 0 END ASC,
 		COALESCE(p.name_normalized, '') ASC,
+		CASE WHEN c0.name_normalized IS NULL THEN 1 ELSE 0 END ASC,
+		COALESCE(c0.name_normalized, '') ASC,
 		t.created_at DESC,
 		t.id DESC`;
 
