@@ -32,7 +32,7 @@
 <button
 	bind:this={triggerEl}
 	type="button"
-	class="note-indicator"
+	class="note-preview"
 	aria-label={note}
 	onmouseenter={show}
 	onmouseleave={hide}
@@ -40,8 +40,8 @@
 	onblur={hide}
 >
 	<svg
-		width="13"
-		height="13"
+		width="12"
+		height="12"
 		viewBox="0 0 16 16"
 		fill="none"
 		stroke="currentColor"
@@ -55,6 +55,7 @@
 		<path d="M5 6h6" />
 		<path d="M5 9h4" />
 	</svg>
+	<span class="note-preview-text">{note}</span>
 </button>
 
 {#if open}

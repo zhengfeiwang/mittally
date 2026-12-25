@@ -692,10 +692,10 @@
 											{isExpanded ? '▾' : '▸'}
 										</button>
 									{/if}
-									{#if txn.notes}
-										<NoteIndicator note={txn.notes} />
-									{/if}
 								</div>
+								{#if txn.notes}
+									<div><NoteIndicator note={txn.notes} /></div>
+								{/if}
 							</td>
 							<td class="col-category">
 								{#if isMultiLine}

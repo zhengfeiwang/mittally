@@ -252,10 +252,10 @@
 											<span class="badge">{s.transactionKinds[txn.kind]}</span>
 										{/if}
 									{/if}
-									{#if txn.notes}
-										<NoteIndicator note={txn.notes} />
-									{/if}
 								</div>
+								{#if txn.notes}
+									<div><NoteIndicator note={txn.notes} /></div>
+								{/if}
 							</td>
 							<td
 								class={`num col-amount ${txn.amount > 0 ? 'positive' : txn.amount < 0 ? 'negative' : ''}`}
