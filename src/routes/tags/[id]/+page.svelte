@@ -2,9 +2,10 @@
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ApiClientError, apiRequest } from '$lib/api';
+	import NoteIndicator from '$lib/components/NoteIndicator.svelte';
 	import RowContextMenu from '$lib/components/RowContextMenu.svelte';
 	import TransactionInlineEditor from '$lib/components/TransactionInlineEditor.svelte';
-	import { formatAccountLabel, formatCny, formatSignedCny } from '$lib/format';
+	import { formatAccountLabel, formatCny, formatDisplayDate, formatSignedCny } from '$lib/format';
 	import { getStrings } from '$lib/strings';
 	import type { ClearedState, TransactionView } from '$lib/types';
 	import type { PageData } from './$types';
@@ -185,17 +186,17 @@
 		<p class="muted">{s.tags.noMatchingTransactions}</p>
 	{:else}
 		<div class="table-wrap">
-			<table>
+			<table class="txn-table">
 				<thead>
 					<tr>
 						<th style="width: 1%; white-space: nowrap;" title={s.register.clearedColTitle}
 							><span class="muted">{s.register.clearedCol}</span></th
 						>
-						<th>{s.common.date}</th>
-						<th>{s.common.account}</th>
-						<th>{s.common.payee}</th>
-						<th class="num">{s.common.amount}</th>
-						<th>{s.common.actions}</th>
+						<th class="col-date">{s.common.date}</th>
+						<th class="col-account">{s.common.account}</th>
+						<th class="col-payee">{s.common.payee}</th>
+						<th class="num col-amount">{s.common.amount}</th>
+						<th class="col-actions">{s.common.actions}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -219,8 +220,8 @@
 									{txn.cleared === 'reconciled' ? 'R' : txn.cleared === 'cleared' ? 'C' : 'U'}
 								</button>
 							</td>
-							<td class="num">{txn.date}</td>
-							<td>
+							<td class="num col-date">{formatDisplayDate(txn.date)}</td>
+							<td class="col-account">
 								<div>
 									<a
 										href={resolve('/accounts/[id]', { id: txn.accountId })}
@@ -233,31 +234,35 @@
 									{s.accountTypes[txn.accountType]}
 								</div>
 							</td>
-							<td>
-								<div>
+							<td class="col-payee">
+								<div class="payee-cell-line">
 									{#if txn.kind === 'transfer' && txn.counterpartAccountName}
 										{@const cpLabel = txn.counterpartAccountType
 											? `${txn.counterpartAccountName} (${s.accountTypes[txn.counterpartAccountType]})`
 											: txn.counterpartAccountName}
-										{txn.amount < 0
-											? s.register.transferToLabel(cpLabel)
-											: s.register.transferFromLabel(cpLabel)}
+										<span>
+											{txn.amount < 0
+												? s.register.transferToLabel(cpLabel)
+												: s.register.transferFromLabel(cpLabel)}
+										</span>
 										<span class="badge">{s.transactionKinds.transfer}</span>
 									{:else}
-										{txn.payeeName ?? s.transactionKinds[txn.kind]}
+										<span>{txn.payeeName ?? s.transactionKinds[txn.kind]}</span>
 										{#if txn.kind !== 'ordinary'}
 											<span class="badge">{s.transactionKinds[txn.kind]}</span>
 										{/if}
 									{/if}
+									{#if txn.notes}
+										<NoteIndicator note={txn.notes} />
+									{/if}
 								</div>
-								{#if txn.notes}
-									<div class="muted">{txn.notes}</div>
-								{/if}
 							</td>
-							<td class={`num ${txn.amount > 0 ? 'positive' : txn.amount < 0 ? 'negative' : ''}`}>
+							<td
+								class={`num col-amount ${txn.amount > 0 ? 'positive' : txn.amount < 0 ? 'negative' : ''}`}
+							>
 								{formatSignedCny(txn.amount)}
 							</td>
-							<td>
+							<td class="col-actions">
 								{#if txn.kind === 'ordinary' || (txn.kind === 'transfer' && txn.transferId)}
 									<div class="tag-row">
 										<button

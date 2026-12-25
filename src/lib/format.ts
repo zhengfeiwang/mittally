@@ -53,6 +53,11 @@ export function formatAccountBalance(
  * When multiple accounts share the same normalized name (e.g. same bank's debit and credit cards),
  * appends the localized account type to disambiguate: "招商银行 (借记卡)" vs "招商银行 (信用卡)".
  */
+/** Formats a canonical YYYY-MM-DD date string for display as YYYY/MM/DD. */
+export function formatDisplayDate(date: string): string {
+	return date.replaceAll('-', '/');
+}
+
 export function formatAccountLabel(
 	account: { name: string; type: AccountType },
 	allAccounts: { name: string }[],

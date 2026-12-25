@@ -852,6 +852,76 @@ td.num {
 	text-align: right;
 }
 
+.txn-table .col-date,
+.txn-table .col-amount,
+.txn-table .col-actions {
+	width: 1%;
+	white-space: nowrap;
+}
+
+.txn-table .col-account {
+	min-width: 165px;
+}
+
+.txn-table .col-payee {
+	min-width: 240px;
+}
+
+.txn-table .col-category {
+	white-space: nowrap;
+}
+
+.payee-cell-line {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+}
+
+.note-indicator {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border-radius: 5px;
+	color: var(--text-muted);
+	background: var(--surface-muted);
+	border: 1px solid var(--border);
+	cursor: help;
+	vertical-align: middle;
+	flex-shrink: 0;
+	transition:
+		color 0.12s ease,
+		border-color 0.12s ease,
+		background 0.12s ease;
+}
+
+.note-indicator:hover,
+.note-indicator:focus-visible {
+	color: var(--text);
+	border-color: var(--border-strong);
+	background: var(--surface);
+	outline: none;
+}
+
+.note-popover {
+	position: fixed;
+	z-index: 60;
+	max-width: 320px;
+	padding: 0.5rem 0.7rem;
+	border-radius: var(--radius-sm);
+	background: var(--text);
+	color: #ffffff;
+	font-size: 0.82rem;
+	line-height: 1.45;
+	white-space: pre-wrap;
+	word-break: break-word;
+	box-shadow: var(--shadow-md);
+	pointer-events: none;
+}
+
 /* ---------- Badges & Cleared Status Pills ---------- */
 
 .badge {
