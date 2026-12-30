@@ -3,7 +3,7 @@
 # Required env vars when Litestream is enabled:
 #   DATABASE_PATH           Local SQLite file path (default: /data/mittally.sqlite)
 #   LITESTREAM_REPLICA_URL  Target replica URL, e.g.:
-#     - Azure Blob Storage: abs://<account>@<account>.blob.core.windows.net/<container>/mittally.sqlite
+#     - Azure Blob Storage: abs://<account>@<container>/mittally.sqlite
 #       Auth: ACA Managed Identity (Storage Blob Data Contributor) OR LITESTREAM_AZURE_ACCOUNT_KEY
 #     - S3 / Cloudflare R2: s3://<bucket>/mittally.sqlite
 #       Auth: LITESTREAM_ACCESS_KEY_ID + LITESTREAM_SECRET_ACCESS_KEY

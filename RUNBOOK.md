@@ -67,7 +67,7 @@ Pushing to `main` automatically builds and pushes `ghcr.io/<github-user>/mittall
 ENV_NAME="cae-mittally"
 APP_NAME="mittally"
 IMAGE="ghcr.io/<github-user>/mittally:latest"
-REPLICA_URL="abs://${STG}@${STG}.blob.core.windows.net/mittally/mittally.sqlite"
+REPLICA_URL="abs://${STG}@mittally/mittally.sqlite"
 
 az containerapp env create \
   --name "$ENV_NAME" \
