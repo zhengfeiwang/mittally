@@ -42,6 +42,7 @@
 	let cashAccounts = $derived(activeAccounts.filter((a) => a.class === 'cash'));
 	let creditAccounts = $derived(activeAccounts.filter((a) => a.class === 'credit'));
 	let activeCategories = $derived(categories.filter((c) => !c.archived));
+	let activeCategoryIds = $derived(new Set(activeCategories.map((c) => c.id)));
 	let activePayees = $derived(payees.filter((p) => !p.archived));
 
 	interface SplitLineDraft {
@@ -140,6 +141,10 @@
 		const payeeItems: ComboboxOption[] = activePayees.map((p) => ({
 			value: `payee:${p.name}`,
 			label: p.name,
+			sublabel:
+				p.lastCategoryId && activeCategoryIds.has(p.lastCategoryId)
+					? (p.lastCategoryName ?? undefined)
+					: undefined,
 			group: s.register.payeeGroupPayees
 		}));
 		const transferItems: ComboboxOption[] = activeAccounts
@@ -205,7 +210,7 @@
 		const match = activePayees.find(
 			(p) => p.name.trim().normalize('NFC').toLowerCase() === trimmed
 		);
-		if (match?.lastCategoryId) {
+		if (match?.lastCategoryId && activeCategoryIds.has(match.lastCategoryId)) {
 			categoryId = match.lastCategoryId;
 		}
 	});

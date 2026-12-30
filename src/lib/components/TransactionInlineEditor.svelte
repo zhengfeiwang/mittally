@@ -159,7 +159,10 @@
 		activePayees.map((p) => ({
 			value: p.id,
 			label: p.name,
-			sublabel: p.lastCategoryName ?? undefined
+			sublabel:
+				p.lastCategoryId && activeCategories.some((c) => c.id === p.lastCategoryId)
+					? (p.lastCategoryName ?? undefined)
+					: undefined
 		}))
 	);
 
