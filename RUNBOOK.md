@@ -130,7 +130,13 @@ Run `reset-password` inside the running Container App console (it writes to `/da
 az containerapp exec \
   --name "$APP_NAME" \
   --resource-group "$RG" \
-  --command "pnpm reset-password"
+  --command /bin/sh
+```
+
+Then at the container prompt:
+
+```sh
+node scripts/reset-password.ts
 ```
 
 Verify liveness:
@@ -179,7 +185,9 @@ SQLite migrations in `migrations/` run automatically on container startup.
 az containerapp exec \
   --name mittally \
   --resource-group rg-mittally \
-  --command "pnpm reset-password"
+  --command /bin/sh
+# Then inside the container:
+node scripts/reset-password.ts
 ```
 
 This hashes the new password with `argon2id`, revokes all active sessions, and Litestream syncs the update to Blob Storage.
