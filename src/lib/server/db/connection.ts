@@ -28,6 +28,8 @@ export function openRawSqlite(dbPath: string): Database.Database {
 	}
 	const raw = new Database(dbPath);
 	raw.pragma('journal_mode = WAL');
+	raw.pragma('synchronous = NORMAL');
+	raw.pragma('busy_timeout = 5000');
 	raw.pragma('foreign_keys = ON');
 	applyMigrations(raw);
 	return raw;
@@ -38,11 +40,27 @@ export function openDatabase(dbPath: string): DbClient {
 }
 
 let instancePromise: Promise<DbClient> | undefined;
+let shutdownHookRegistered = false;
+
+export async function closeDb(): Promise<void> {
+	const current = instancePromise;
+	instancePromise = undefined;
+	if (!current) return;
+	const db = await current;
+	await db.close();
+}
 
 export function getDb(): Promise<DbClient> {
 	if (!instancePromise) {
 		const url = getDatabaseUrl();
 		instancePromise = url ? createPostgresClient(url) : Promise.resolve(openDatabase(getDbPath()));
+		if (!shutdownHookRegistered) {
+			shutdownHookRegistered = true;
+			// @sveltejs/adapter-node emits 'sveltekit:shutdown' after draining HTTP requests on SIGTERM/SIGINT.
+			(process as NodeJS.EventEmitter).once('sveltekit:shutdown', () => {
+				void closeDb();
+			});
+		}
 	}
 	return instancePromise;
 }

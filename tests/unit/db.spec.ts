@@ -87,9 +87,11 @@ describe('migration runner', () => {
 		expect(db.prepare('SELECT COUNT(*) AS n FROM accounts').get()).toEqual({ n: 1 });
 	});
 
-	it('enables WAL mode and foreign keys', () => {
+	it('enables WAL mode, foreign keys, busy_timeout, and synchronous=NORMAL', () => {
 		expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
 		expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+		expect(db.pragma('busy_timeout', { simple: true })).toBe(5000);
+		expect(db.pragma('synchronous', { simple: true })).toBe(1);
 	});
 });
 
