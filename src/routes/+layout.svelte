@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { apiRequest } from '$lib/api';
 	import favicon from '$lib/assets/favicon.svg';
 	import { formatAccountBalance, formatAccountLabel, formatCny } from '$lib/format';
@@ -62,6 +62,15 @@
 	let sidebarCreditTotal = $derived(sidebarCreditAccounts.reduce((sum, a) => sum + a.balance, 0));
 	let cashGroupOpen = $state(true);
 	let creditGroupOpen = $state(true);
+	let mobileMenuOpen = $state(false);
+
+	let isNavigating = $derived(Boolean(navigating.to));
+	let pendingPath = $derived(navigating.to?.url.pathname ?? null);
+
+	$effect(() => {
+		void page.url.pathname;
+		mobileMenuOpen = false;
+	});
 
 	async function toggleLocale(): Promise<void> {
 		const next: Locale = data.locale === 'zh' ? 'en' : 'zh';
@@ -79,16 +88,83 @@
 	let isLoginPage = $derived(page.url.pathname === '/login');
 </script>
 
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && mobileMenuOpen) {
+			mobileMenuOpen = false;
+		}
+	}}
+/>
+
 <svelte:head>
 	<link rel="icon" href={favicon} />
 	<title>{s.app.name}</title>
 </svelte:head>
 
+{#if isNavigating}
+	<div class="nav-progress" aria-hidden="true"></div>
+{/if}
+
 {#if isLoginPage}
 	{@render children()}
 {:else}
 	<div class="app-shell">
-		<aside class="sidebar">
+		<header class="mobile-topbar">
+			<button
+				type="button"
+				class="mobile-menu-btn"
+				aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+				aria-expanded={mobileMenuOpen}
+				onclick={() => (mobileMenuOpen = !mobileMenuOpen)}
+			>
+				<svg
+					width="20"
+					height="20"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M4 6h16M4 12h16M4 18h16" />
+				</svg>
+				{#if data.dueScheduleCount > 0}
+					<span class="mobile-menu-dot" aria-hidden="true"></span>
+				{/if}
+			</button>
+
+			<a class="brand mobile-brand" href={resolve('/')}>
+				<span class="brand-mark" aria-hidden="true">¥</span>
+				<span class="brand-name">{s.app.name}</span>
+			</a>
+
+			<div class="mobile-topbar-actions">
+				{#if data.isDemo}
+					<span class="brand-demo" title={s.app.demoTitle}>{s.app.demoBadge}</span>
+				{/if}
+				<button
+					type="button"
+					class="btn btn-sm mobile-locale-btn"
+					aria-label={s.app.languageToggleLabel}
+					onclick={toggleLocale}
+				>
+					{data.locale === 'zh' ? 'EN' : '中文'}
+				</button>
+			</div>
+		</header>
+
+		{#if mobileMenuOpen}
+			<button
+				type="button"
+				class="mobile-drawer-backdrop"
+				aria-label="Close navigation"
+				onclick={() => (mobileMenuOpen = false)}
+			></button>
+		{/if}
+
+		<aside class="sidebar" class:mobile-open={mobileMenuOpen}>
 			<div class="sidebar-top">
 				<a class="brand" href={resolve('/')}>
 					<span class="brand-mark" aria-hidden="true">¥</span>
@@ -97,14 +173,28 @@
 						<span class="brand-currency">{s.app.currency}</span>
 					</span>
 				</a>
-				{#if data.isDemo}
-					<span class="brand-demo" title={s.app.demoTitle}>{s.app.demoBadge}</span>
-				{/if}
+				<div class="sidebar-top-right">
+					{#if data.isDemo}
+						<span class="brand-demo" title={s.app.demoTitle}>{s.app.demoBadge}</span>
+					{/if}
+					<button
+						type="button"
+						class="mobile-drawer-close"
+						aria-label="Close menu"
+						onclick={() => (mobileMenuOpen = false)}
+					>
+						✕
+					</button>
+				</div>
 			</div>
 
 			<nav class="nav-links" aria-label="Main navigation">
 				{#each navItems as item (item.href)}
-					<a href={resolve(item.href)} aria-current={isCurrent(item.href) ? 'page' : undefined}>
+					<a
+						href={resolve(item.href)}
+						class:is-pending={pendingPath === item.href}
+						aria-current={isCurrent(item.href) ? 'page' : undefined}
+					>
 						<svg
 							class="nav-icon"
 							width="16"
@@ -178,6 +268,7 @@
 										{@const accHref = resolve('/accounts/[id]', { id: acc.id })}
 										<a
 											class="sidebar-account-link"
+											class:is-pending={pendingPath === accHref}
 											href={accHref}
 											aria-current={page.url.pathname === accHref ? 'page' : undefined}
 											title={`${acc.name} (${s.accountTypes[acc.type]})`}
@@ -216,6 +307,7 @@
 										{@const accHref = resolve('/accounts/[id]', { id: acc.id })}
 										<a
 											class="sidebar-account-link"
+											class:is-pending={pendingPath === accHref}
 											href={accHref}
 											aria-current={page.url.pathname === accHref ? 'page' : undefined}
 											title={`${acc.name} (${s.accountTypes[acc.type]})`}

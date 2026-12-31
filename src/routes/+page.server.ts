@@ -1,9 +1,5 @@
 import { getDb } from '$lib/server/db/connection';
-import { listAccounts } from '$lib/server/services/accounts';
-import { listCategories } from '$lib/server/services/categories';
-import { listPayees } from '$lib/server/services/payees';
 import { listUpcomingOccurrences } from '$lib/server/services/schedules';
-import { listTags } from '$lib/server/services/tags';
 import { listTransactions } from '$lib/server/services/transactions';
 import type { PageServerLoad } from './$types';
 
@@ -21,33 +17,25 @@ export const load: PageServerLoad = async ({ url }) => {
 	const direction = dir === 'in' || dir === 'out' ? dir : undefined;
 	const q = url.searchParams.get('q') || undefined;
 
-	const { accounts } = await listAccounts(db);
-	const allTags = await listTags(db, true);
-	const categories = await listCategories(db, true);
-	const payees = await listPayees(db, true);
-
-	const { transactions, summary, totalCount, nextCursor, hasMore } = await listTransactions(db, {
-		accountId,
-		categoryId,
-		payeeId,
-		dateFrom,
-		dateTo,
-		tagIds: !untagged && tagIds.length > 0 ? tagIds : undefined,
-		tagMode,
-		untagged,
-		direction,
-		q,
-		limit: 50
-	});
-
-	const upcomingSchedules = await listUpcomingOccurrences(db, 30);
+	const [{ transactions, summary, totalCount, nextCursor, hasMore }, upcomingSchedules] =
+		await Promise.all([
+			listTransactions(db, {
+				accountId,
+				categoryId,
+				payeeId,
+				dateFrom,
+				dateTo,
+				tagIds: !untagged && tagIds.length > 0 ? tagIds : undefined,
+				tagMode,
+				untagged,
+				direction,
+				q,
+				limit: 50
+			}),
+			listUpcomingOccurrences(db, 30)
+		]);
 
 	return {
-		accounts,
-		tags: allTags.filter((t) => !t.archived),
-		allTags,
-		categories,
-		payees,
 		transactions,
 		upcomingSchedules,
 		summary,
