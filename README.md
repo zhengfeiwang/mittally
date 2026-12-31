@@ -1,6 +1,8 @@
 # Mittally
 
-A standalone personal transaction and tag tracker (CNY, single user) built with SvelteKit 2, Svelte 5, TypeScript, **PostgreSQL** (`pg`, for managed cloud hosting on Azure) and **SQLite** (`better-sqlite3`, for zero-setup local development and tests).
+A standalone personal transaction and tag tracker (CNY, single user) built with SvelteKit 2, Svelte 5, TypeScript, **SQLite** (`better-sqlite3`, for local development, tests, and lightweight Litestream-backed hosting), and optional **PostgreSQL** (`pg`).
+
+> **Deployment status: Offline (local-only).** All Azure resources (`rg-mittally`) have been torn down to avoid ongoing hosting fees while the app is refined locally. See [`RUNBOOK.md`](RUNBOOK.md) to re-provision when ready.
 
 ## Current Progress
 
@@ -12,8 +14,8 @@ A standalone personal transaction and tag tracker (CNY, single user) built with 
 - **M5 (Recovery):** Done — Versioned full JSON export (`/api/export`), full invariant validation + automatic pre-restore safety backup + atomic replace-restore (`/api/restore` and `/settings` UI with typed confirmation), and migration upgrade tests.
 - **UI & UX Refinements:** Done — Simplified Chinese (`zh`) default UI with `中文 / EN` toggle; modern left-sidebar Linear/Mercury light theme; reusable searchable `Combobox` for Account/Category/Payee; YNAB-style inline payee creation + Transfer-as-Payee; account notes & same-name-across-types support; inline current-balance adjustment; collapsible Create Account panel; direct "Mark as cleared" toggle on entry; color-coded `U`/`C`/`R` status pills & legend.
 - **M6 (Production readiness):** Done — Single-user `argon2id` password auth + 256-bit HttpOnly rolling sessions + login rate limiting + `/login` + `/settings` password change + `pnpm reset-password`; `pnpm backup` & `pnpm restore-drill`; 50k-row / 200-tag / 20-account benchmark (all queries p95 < 110 ms vs. 300 ms target); `RUNBOOK.md`.
-- **M8 (Managed PostgreSQL + Azure Container Apps — pulled forward):** Done & Live — Unified async `DbClient` (`pg.Pool` when `DATABASE_URL` is set, local SQLite when `DATABASE_PATH` is used), `migrations/pg/0001_init.sql`, all 13 services & 59 routes converted to async portable SQL, `Dockerfile`, `docker-compose.yml`, deployed live in Azure `eastasia` (PostgreSQL Flexible Server `Standard_B1ms` + Container Apps Consumption + ACR Basic).
-- **Next — M7 (Launch):** Owner validation with representative real transactions (acceptance checks **15–17**: cross-device refresh, restart persistence, PITR/JSON restore drill), optional custom domain, and switching to daily real-data use.
+- **M8 (Cloud hosting & Litestream infra):** Implemented — **Currently Offline**. Unified async `DbClient` (SQLite with `WAL`/Litestream or PostgreSQL via `DATABASE_URL`), `Dockerfile` with Litestream v0.5, GHCR publish workflow (`.github/workflows/publish.yml`), and `RUNBOOK.md`. Cloud resources in Azure (`rg-mittally`) were torn down to avoid fees during further UX/feature polish.
+- **Next — Local Polish & Re-launch (M7):** Address daily-use UX/feature issues locally (`pnpm dev:personal`), then re-provision cloud hosting and complete acceptance checks **15–17**.
 
 ## Local Development
 

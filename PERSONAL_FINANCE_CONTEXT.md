@@ -2,7 +2,7 @@
 
 **Handoff baseline:** `PERSONAL_FINANCE_PRD.md` v2.0 (updated 2026-12-03).
 
-**Current phase:** Milestones **M0–M6 & M8 (pulled forward) complete and deployed live on Azure (`eastasia`)** — Azure Container Apps + Azure Database for PostgreSQL Flexible Server (`Standard_B1ms`, 14-day PITR). Ready for **M7 (Launch)**: live owner validation, optional custom domain, and real-data migration.
+**Current phase:** Milestones **M0–M6 & M8 complete** — **Cloud deployment is currently offline** (all Azure resources in `rg-mittally` were deleted on 2026-12-31 to avoid ongoing fees while addressing usability issues locally). Local development continues via `pnpm dev` / `pnpm dev:personal` (SQLite). Ready to re-provision per [`RUNBOOK.md`](RUNBOOK.md) once local polish is complete.
 
 This document preserves the context of the owner's planning conversation so development can continue in a new repository without access to that conversation or the Actual Budget checkout.
 

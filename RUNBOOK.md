@@ -1,5 +1,7 @@
 # Mittally Operations Runbook
 
+> **Status: Offline.** The Azure deployment (`rg-mittally` in `eastasia`) was torn down on 2026-12-31 to avoid ongoing hosting fees while the app is polished locally. Use the steps below to re-provision when ready.
+
 Production deployment, updates, Litestream backups, password recovery, and data migration for Mittally on **Always-On Azure Container Apps + SQLite + Litestream (Azure Blob Storage)**.
 
 ## Architecture
